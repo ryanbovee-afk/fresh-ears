@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Fresh Ears</title>
+<meta name="description" content="Music reaction videos, ranked so small channels get a fair shot. Start from a song you love and meet a reactor you have never heard of.">
+<meta property="og:title" content="Fresh Ears">
+<meta property="og:description" content="Music reaction videos, ranked so small channels get a fair shot.">
+<meta name="theme-color" content="#120d1f">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23120d1f'/%3E%3Cpath d='M10 22V10M16 25V7M22 20v-8' stroke='%23ff5a3c' stroke-width='3.4' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://i.ytimg.com">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,400..800&family=Instrument+Sans:wght@400..700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <a class="logo" href="#/" aria-label="Fresh Ears home">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#271d44"/><path d="M10 22V10M16 25V7M22 20v-8" stroke="#ff5a3c" stroke-width="3.4" stroke-linecap="round"/></svg>
+      <span>Fresh <em>Ears</em></span>
+    </a>
+    <nav class="nav" aria-label="Main">
+      <a href="#/discover" data-nav="discover">Discover</a>
+      <a href="#/artists" data-nav="artists">Artists</a>
+      <a href="#/reactors" data-nav="reactors">Reactors</a>
+      <a href="#/following" data-nav="following">Following</a>
+    </nav>
+    <div class="search" role="search">
+      <input id="q" type="search" placeholder="Search songs and reactors" autocomplete="off" aria-label="Search songs and reactors">
+      <div class="results" id="results"></div>
+    </div>
+  </div>
+</header>
+
+<main><div class="wrap" id="view"><p class="muted">Loading reactions…</p></div></main>
+
+<footer>
+  <div class="wrap">
+    <span>Fresh Ears is a proof of concept. Every video plays from YouTube in its own player, on the reactor's channel.</span>
+    <span><a href="#/about">How ranking works</a></span>
+  </div>
+</footer>
+
+<nav class="tabbar" aria-label="Main">
+  <a href="#/" data-nav="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Home</a>
+  <a href="#/discover" data-nav="discover"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 17V7M12 20V4M18 15V9"/></svg>Discover</a>
+  <a href="#/reactors" data-nav="reactors"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.900 1.900 6.500 5.500M16 4.800a3.500 3.500 0 0 1 0 6.400M18.500 14.800c1.700.8 2.700 2.500 3 5.200"/></svg>Reactors</a>
+  <a href="#/following" data-nav="following"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 20.500S3.500 15.500 3.500 9.300A4.600 4.600 0 0 1 12 6.800a4.600 4.600 0 0 1 8.500 2.500c0 6.200-8.500 11.200-8.500 11.200z"/></svg>Following</a>
+</nav>
+<script src="app.js" defer></script>
+</body>
+</html>

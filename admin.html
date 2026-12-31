@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Fresh Ears admin</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23120d1f'/%3E%3Cpath d='M10 22V10M16 25V7M22 20v-8' stroke='%23ffd84a' stroke-width='3.4' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,400..800&family=Instrument+Sans:wght@400..700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+<style>
+  main { padding-top: 22px; padding-bottom: 140px; }
+  .tabs { display: flex; gap: 4px; overflow-x: auto; border-bottom: 1px solid var(--line); margin: 18px 0 22px; }
+  .tabs button { border: 0; background: none; padding: 10px 14px; font-weight: 700; color: var(--muted); border-bottom: 3px solid transparent; white-space: nowrap; }
+  .tabs button.on { color: var(--text); border-color: var(--hot); }
+  .tabs b { font-weight: 700; color: var(--volt); margin-left: 4px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 18px; }
+  .q { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 18px; margin-bottom: 14px; }
+  .q .thumb { align-self: start; }
+  .q .thumb button { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; padding: 0; background: none; }
+  .q .thumb iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+  .q h3 { font-family: var(--body); font-weight: 700; font-size: 1.02rem; line-height: 1.3; letter-spacing: 0; overflow-wrap: anywhere; }
+  .q h3 a:hover { color: var(--lilac); }
+  .q .body { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  .q .line { display: flex; gap: 8px 12px; flex-wrap: wrap; align-items: center; font-size: .88rem; color: var(--muted); }
+  .verdict { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .conf { position: relative; flex: 1 1 160px; max-width: 280px; height: 10px; border-radius: 99px; background: var(--ink); overflow: hidden; }
+  .conf i { position: absolute; inset: 0 auto 0 0; border-radius: 99px; }
+  .conf::after { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 2px; background: var(--muted); opacity: .6; }
+  .pill { font-weight: 700; font-size: .85rem; padding: 3px 10px; border-radius: 99px; white-space: nowrap; }
+  .pill.yes { background: #5fe0a022; color: var(--good); } .pill.no { background: #ff7b8a22; color: var(--bad); }
+  .why { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 3px; font-size: .88rem; }
+  .why li { display: grid; grid-template-columns: 46px minmax(0, 1fr); gap: 8px; }
+  .why b { text-align: right; font-weight: 700; } .why .p { color: var(--good); } .why .n { color: var(--bad); } .why .z { color: var(--muted); }
+  .songsel { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .songsel button { border: 1px solid var(--line); background: var(--ink); border-radius: 99px; padding: 3px 10px; font-size: .8rem; font-weight: 600; color: var(--muted); }
+  .songsel button.on { background: var(--lilac); border-color: var(--lilac); color: #1a1030; }
+  .acts { display: flex; gap: 8px; flex-wrap: wrap; }
+  .btn.yes { background: var(--good); border-color: var(--good); color: #062014; } .btn.no { background: none; border-color: var(--bad); color: var(--bad); }
+  .done { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; padding: 10px 16px; margin-bottom: 14px; border: 1px dashed var(--line); border-radius: var(--r); font-size: .9rem; }
+  .done span:first-child { flex: 1 1 240px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .stage { position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; background: #271d44f5; border-top: 1px solid var(--line); backdrop-filter: blur(10px); }
+  .stage .wrap { display: flex; gap: 14px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding-top: 12px; padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 20px; }
+  .tiles .panel strong { display: block; font-family: var(--display); font-size: 2rem; line-height: 1.05; }
+  .tiles .panel span { color: var(--muted); font-size: .85rem; }
+  .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; max-width: 560px; }
+  .field input { height: 42px; border-radius: 10px; border: 1px solid var(--line); background: var(--ink); padding: 0 12px; width: 100%; }
+  .msg { padding: 10px 14px; border-radius: 10px; margin-bottom: 14px; font-size: .92rem; }
+  .msg.ok { background: #5fe0a01f; color: var(--good); } .msg.err { background: #ff7b8a1f; color: var(--bad); }
+  code { background: var(--ink); padding: 1px 6px; border-radius: 6px; font-size: .88em; }
+  @media (max-width: 760px) { .q { grid-template-columns: minmax(0, 1fr); } }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <a class="logo" href="./" aria-label="Fresh Ears home">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#271d44"/><path d="M10 22V10M16 25V7M22 20v-8" stroke="#ffd84a" stroke-width="3.4" stroke-linecap="round"/></svg>
+      <span>Fresh Ears <em style="color:var(--volt)">admin</em></span>
+    </a>
+    <span class="muted" id="mode" style="margin-left:auto;font-size:.85rem"></span>
+  </div>
+</header>
+<main><div class="wrap" id="app"><p class="muted">Loading…</p></div></main>
+<div class="stage" id="stage" hidden><div class="wrap"><span id="stage-text"></span><span style="display:flex;gap:8px"><button class="btn sm" id="stage-clear">Discard</button><button class="btn hot" id="stage-save">Save and publish</button></span></div></div>
+<script src="admin.js" defer></script>
+</body>
+</html>
