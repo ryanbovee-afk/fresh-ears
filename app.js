@@ -1,12 +1,14 @@
-/* Fresh Ears: static, no framework. A small index first, then one file per artist when a page
-   needs that artist's videos. Hash routes, YouTube embeds only.
+/* Fresh Ears: static, no framework. A small index first, then only the files the page in front of you
+   needs: one per artist, one per reactor, a sample for the full feed, and the song list for search.
+   Hash routes, YouTube embeds only.
    Sections: data + prefs, fair-shot ranking, components, views, router, search. */
 "use strict";
 
 // ---------------------------------------------------------------- data + prefs
-let DB = null;                 // catalog.json: artists, songs, reactors, counts, and a home page sample (feed)
+let DB = null;                 // catalog.json: artists and reactors (names and counts) and a home page sample (feed)
                                // DB.videos holds every video loaded so far; counts come from the index, not from it
-const IDX = { video: {}, bySong: {}, byReactor: {}, song: {}, artist: {} };
+const IDX = { video: {}, bySong: {}, byReactor: {}, byArtist: {}, song: {}, artist: {}, full: {}, about: {}, title: {} };
+let DISC = [], SEARCH = null;  // discover.json (the full feed's sample) and songs.json (every song, for search)
 const $view = document.getElementById("view");
 
 const store = {
@@ -71,7 +73,7 @@ function meter(r, withSubs = true) {
   return `<span class="meter t-${t.id}" title="${t.label}: ${t.range}"><i><b></b><b></b><b></b><b></b></i>${t.label}${withSubs ? ` <span class="muted" style="font-weight:500">· ${subs}</span>` : ""}</span>`;
 }
 const avatar = (r) => `<img class="avatar" src="${esc(r.img)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.removeAttribute('src')">`;
-const songChip = (v) => v.s.map((id) => { const s = IDX.song[v.a + "/" + id]; return s ? `<a class="chip" href="#/song/${v.a}/${id}">${esc(s.title)}</a>` : ""; }).join("");
+const songChip = (v) => v.s.map((id) => { const t = IDX.title[v.a + "/" + id]; return t ? `<a class="chip" href="#/song/${v.a}/${id}">${esc(t)}</a>` : ""; }).join("");
 
 function card(v, opts = {}) {
   const r = DB.reactors[v.c];
@@ -134,14 +136,13 @@ const SORT_OPTS = [["fair", "Fair shot"], ["new", "Newest"], ["views", "Most vie
 const sortNote = (s) => s === "views" ? `<p class="note">Most viewed is the order an algorithm tuned for raw views would give you. It is here so you can compare.</p>` : "";
 
 // ---------------------------------------------------------------- views
-const filters = { discover: { tier: "all", sort: "fair", song: "all", fresh: false }, song: { tier: "all", sort: "fair" }, reactors: { tier: "all", sort: "small", q: "" } };
+const filters = { discover: { tier: "all", sort: "fair", fresh: false }, song: { tier: "all", sort: "fair" }, reactors: { tier: "all", sort: "small", q: "" }, artists: { q: "", limit: 60 } };
 const byTier = (videos, tier) => tier === "all" ? videos : videos.filter((v) => tierOf(DB.reactors[v.c]).id === tier);
 
 function home() {
   const all = DB.feed;           // a fair-shot sample of every artist, shipped with the index
-  const artistList = DB.artists.filter((a) => a.n).sort((a, b) => b.n - a.n);
-  const topSongs = DB.artists.flatMap((a) => a.songs.map((s) => [a, s, s.n])).filter((x) => x[2]).sort((x, y) => y[2] - x[2]);
-  const lead = topSongs[0];
+  const artistList = DB.artists;  // most reacted first
+  const lead = DB.topSongs[0];
   const fresh = rank(all.filter((v) => tierOf(DB.reactors[v.c]).id === "rising" && !watched[v.c]));
   const pick = fresh[0] || rank(all)[0];
   const pr = DB.reactors[pick.c];
@@ -155,7 +156,7 @@ function home() {
       <p class="eyebrow">Music reactions, re-ranked</p>
       <h1>Hear it again for the <em>first time.</em></h1>
       <p class="lede">Pick a song you love and watch someone hear it for the first time. The order here gives small channels a fair shot, so you meet reactors the algorithm never showed you.</p>
-      <div class="cta">${lead ? `<a class="btn hot" href="#/song/${lead[0].id}/${lead[1].id}">Start with ${esc(lead[1].title)}</a>` : ""}<a class="btn" href="#/discover">Open the fair shot feed</a></div>
+      <div class="cta">${lead ? `<a class="btn hot" href="#/song/${lead.a}/${lead.id}">Start with ${esc(lead.title)}</a>` : ""}<a class="btn" href="#/discover">Open the fair shot feed</a></div>
     </div>
     <div class="feature">
       <p class="eyebrow">Today's fair shot</p>
@@ -170,62 +171,62 @@ function home() {
     <div><strong>${DB.total.toLocaleString()}</strong><span>reactions, each screened before it appears</span></div>
     <div><strong>${Object.keys(DB.reactors).length.toLocaleString()}</strong><span>reactors</span></div>
     <div><strong>${Math.round(100 * small / Object.keys(DB.reactors).length)}%</strong><span>of them under 100K subscribers</span></div>
-    <div><strong>${topSongs.length}</strong><span>songs by ${plural(artistList.length, "artist")} to start from</span></div>
+    <div><strong>${DB.songTotal.toLocaleString()}</strong><span>songs by ${plural(artistList.length, "artist")} to start from</span></div>
   </div>
   ${mine.length ? `<section><div class="head"><div><h2>From reactors you follow</h2></div><a class="btn sm" href="#/following">See all</a></div><div class="grid">${mine.map((v) => card(v)).join("")}</div></section>` : ""}
   <section><div class="head"><div><h2>Start from an artist</h2><p>Each artist has a page of songs, and every song has its own page of reactions.</p></div><a class="btn sm" href="#/artists">All artists</a></div>
     <div class="songs">${artistList.slice(0, 12).map(artistTile).join("")}</div></section>
   <section><div class="head"><div><h2>Most reacted songs</h2><p>The songs reactors keep coming back to.</p></div></div>
-    <div class="songs">${topSongs.slice(0, 12).map(([a, s]) => songTile(a, s, true)).join("")}</div></section>
+    <div class="songs">${DB.topSongs.slice(0, 12).map((s) => songTile(IDX.artist[s.a], s, true)).join("")}</div></section>
   <section><div class="head"><div><h2>Rising reactors</h2><p>Channels under 10K subscribers that you have not watched here yet.</p></div><a class="btn sm" href="#/reactors">All reactors</a></div>
     <div class="rail" tabindex="0" aria-label="Rising reactors">${rising.map(reactorCard).join("")}</div></section>
   <section><div class="head"><div><h2>The fair shot feed</h2><p>Ranked by how viewers responded relative to channel size, not by raw views. <a href="#/about" style="color:var(--lilac);text-decoration:underline">How it works</a></p></div><a class="btn sm" href="#/discover">Open the full feed</a></div>
     <div class="grid">${feed.map((v) => card(v)).join("")}</div></section>`;
 }
 function artistTile(a) {
-  const top = [...a.songs].sort((x, y) => y.n - x.n).find((s) => s.official);
-  return `<a class="song" href="#/artist/${a.id}">${top ? `<img src="${thumb(top.official)}" alt="" loading="lazy">` : ""}<div><h3>${esc(a.name)}</h3><span>${plural(a.songs.filter((s) => s.n).length, "song")} · ${plural(a.n, "reaction")}</span></div></a>`;
+  return `<a class="song" href="#/artist/${a.id}"><img src="${thumb(a.img)}" alt="" loading="lazy"><div><h3>${esc(a.name)}</h3><span>${plural(a.s, "song")} · ${plural(a.n, "reaction")}</span></div></a>`;
 }
 function songTile(a, s, withArtist) {
-  const n = s.n;
-  return `<a class="song" href="#/song/${a.id}/${s.id}">${s.official ? `<img src="${thumb(s.official)}" alt="" loading="lazy">` : ""}
-    <div><h3>${esc(s.title)}</h3><span>${withArtist ? esc(a.name) + " · " : ""}${plural(n, "reaction")}</span></div></a>`;
+  return `<a class="song" href="#/song/${a.id}/${s.id}"><img src="${thumb(s.official || s.img)}" alt="" loading="lazy">
+    <div><h3>${esc(s.title)}</h3><span>${withArtist ? esc(a.name) + " · " : ""}${plural(s.n, "reaction")}</span></div></a>`;
 }
 
 function discover() {
   const f = filters.discover;
-  let vids = byTier(DB.videos, f.tier);
-  if (f.song !== "all") vids = vids.filter((v) => v.s.some((s) => v.a + "/" + s === f.song));
+  let vids = byTier(DISC, f.tier);
   if (f.fresh) vids = vids.filter((v) => !watched[v.c]);
-  const songOpts = DB.artists.map((a) => { const o = a.songs.filter((s) => s.n).map((s) => `<option value="${a.id}/${s.id}" ${f.song === a.id + "/" + s.id ? "selected" : ""}>${esc(s.title)}</option>`).join(""); return o ? `<optgroup label="${esc(a.name)}">${o}</optgroup>` : ""; }).join("");
   return `<div class="head"><div><p class="eyebrow">Discover</p><h2 style="font-size:clamp(2rem,6vw,3.4rem)">The fair shot feed</h2>
-      <p>Smaller channels are boosted, no single reactor can fill the page, and the order rotates daily.</p></div></div>
+      <p>Smaller channels are boosted, no single reactor or artist can fill the page, and the order rotates daily.</p></div></div>
     <div class="filters">
-      <select id="f-song" aria-label="Song"><option value="all">Every song</option>${songOpts}</select>
       ${seg("tier", TIER_OPTS, f.tier)} ${seg("sort", SORT_OPTS, f.sort)}
       <label class="toggle"><input type="checkbox" id="f-fresh" ${f.fresh ? "checked" : ""}> Only reactors new to me</label>
     </div>${sortNote(f.sort)}
-    <p class="note">${plural(vids.length, "reaction")} from ${plural(new Set(vids.map((v) => v.c)).size, "reactor")}.</p>
-    ${grid(rank(vids, f.sort), { empty: "No reactions match these filters. Try another size or song." })}`;
+    <p class="note">${plural(vids.length, "reaction")} from ${plural(new Set(vids.map((v) => v.c)).size, "reactor")}, drawn from all ${DB.total.toLocaleString()} on the site. For everything on one song or artist, start from <a href="#/artists" style="text-decoration:underline">an artist</a>.</p>
+    ${grid(rank(vids, f.sort), { empty: "No reactions match these filters. Try another size." })}`;
 }
 
 function artists() {
+  const f = filters.artists, q = f.q.trim().toLowerCase();
+  const list = DB.artists.filter((a) => !q || a.name.toLowerCase().includes(q));
+  const shown = list.slice(0, f.limit);
   pager = null;
-  return `<div class="head"><div><p class="eyebrow">Artists</p><h2 style="font-size:clamp(2rem,6vw,3.4rem)">Start from an artist</h2><p>${plural(DB.artists.filter((a) => a.n).length, "artist")}, most reacted first.</p></div></div>
-    <div class="songs">${DB.artists.filter((a) => a.n).sort((a, b) => b.n - a.n).map(artistTile).join("")}</div>`;
+  return `<div class="head"><div><p class="eyebrow">Artists</p><h2 style="font-size:clamp(2rem,6vw,3.4rem)">Start from an artist</h2><p>${plural(DB.artists.length, "artist")}, most reacted first. An artist gets a page once enough different reactors have covered them.</p></div></div>
+    <div class="filters"><input type="search" id="f-aq" placeholder="Filter by name" value="${esc(f.q)}" aria-label="Filter artists by name"></div>
+    ${shown.length ? `<div class="songs">${shown.map(artistTile).join("")}</div>` : `<div class="empty">No artists match.</div>`}
+    ${list.length > shown.length ? `<div class="more"><button class="btn" data-more-artists>Show more of ${(list.length - shown.length).toLocaleString()}</button></div>` : ""}`;
 }
 
 function artist(id) {
-  const a = IDX.artist[id];
+  const a = IDX.full[id];
   if (!a) return notFound();
-  const vids = DB.videos.filter((v) => v.a === id);
+  const vids = IDX.byArtist[id] || [];
   const reactors = [...new Set(rank(vids).map((v) => v.c))].slice(0, 14);
-  const songs = a.songs.filter((s) => s.n).sort((x, y) => y.n - x.n);
+  const songs = a.songs;          // most reacted first
   pager = null;
   return `<nav class="crumbs"><a href="#/artists">Artists</a><span>/</span><span>${esc(a.name)}</span></nav>
     <div class="pagehead"><div class="info"><h1>${esc(a.name)}</h1>
       <div class="row">${a.origin ? `<span class="chip">${esc(a.origin)}</span>` : ""}${a.genres.map((g) => `<span class="chip">${esc(g)}</span>`).join("")}</div>
-      <p class="muted" style="max-width:65ch">${esc(a.blurb)}</p>
+      ${a.blurb ? `<p class="muted" style="max-width:65ch">${esc(a.blurb)}</p>` : ""}
       <div class="row"><span class="muted">${plural(vids.length, "reaction")} from ${plural(new Set(vids.map((v) => v.c)).size, "reactor")}</span>
         ${a.channelId ? `<a class="btn sm" href="https://www.youtube.com/channel/${a.channelId}" target="_blank" rel="noopener">Official channel on YouTube</a>` : ""}</div></div></div>
     <section><div class="head"><h2>Songs</h2></div><div class="songs">${songs.map((s) => songTile(a, s)).join("")}</div></section>
@@ -234,7 +235,7 @@ function artist(id) {
 }
 
 function song(aid, sid) {
-  const a = IDX.artist[aid], s = IDX.song[aid + "/" + sid];
+  const a = IDX.full[aid], s = IDX.song[aid + "/" + sid];
   if (!a || !s) return notFound();
   const all = IDX.bySong[aid + "/" + sid] || [], f = filters.song;
   const vids = rank(byTier(all, f.tier), f.sort);
@@ -268,11 +269,12 @@ function reactor(id) {
   const r = DB.reactors[id];
   if (!r) return notFound();
   const vids = rank(IDX.byReactor[id] || [], "new"), t = tierOf(r);
-  const peers = [...new Set(rank(DB.videos.filter((v) => v.c !== id && tierOf(DB.reactors[v.c]) === t)).map((v) => v.c))].slice(0, 12);
+  const peers = Object.keys(DB.reactors).filter((x) => x !== id && tierOf(DB.reactors[x]) === t)
+    .sort((a, b) => hash01(a + dayKey()) - hash01(b + dayKey())).slice(0, 12);   // a different dozen every day
   const out = `<nav class="crumbs"><a href="#/reactors">Reactors</a><span>/</span><span>${esc(r.t)}</span></nav>
     <div class="pagehead">${avatar(r)}<div class="info"><h1>${esc(r.t)}</h1>
       <div class="row">${meter(r)}${r.cc ? `<span class="chip">${esc(r.cc)}</span>` : ""}<span class="muted">${plural(vids.length, "reaction")} here · ${compact(r.n)} videos on YouTube</span></div>
-      ${r.about ? `<p class="muted" style="max-width:70ch">${esc(r.about)}</p>` : ""}
+      ${IDX.about[id] ? `<p class="muted" style="max-width:70ch">${esc(IDX.about[id])}</p>` : ""}
       <div class="row">${followBtn(id)}<a class="btn sm" href="https://www.youtube.com/channel/${id}" target="_blank" rel="noopener">Subscribe on YouTube</a></div></div></div>
     <section><div class="head"><h2>Reactions</h2></div>${grid(vids, { noSeen: true })}</section>
     <section><div class="head"><div><h2>More ${t.label.toLowerCase()} reactors</h2><p>Channels of a similar size, ${t.range}.</p></div></div><div class="rail" tabindex="0">${peers.map(reactorCard).join("")}</div></section>`;
@@ -281,12 +283,17 @@ function reactor(id) {
 
 function watch(aid, id) {
   const v = IDX.video[id];
+  if (!v && !aid && /^[\w-]{11}$/.test(id)) {     // a link from before videos were filed by artist: still play it
+    pager = null;
+    return `<div class="player"><iframe src="https://www.youtube-nocookie.com/embed/${id}?rel=0&playsinline=1" title="Reaction video" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>
+      <p class="note" style="margin-top:14px">This is an older link. <a href="#/artists" style="text-decoration:underline">Browse by artist</a> to find more reactions like it.</p>`;
+  }
   if (!v) return notFound();
   const r = DB.reactors[v.c];
-  const same = rank(DB.videos.filter((x) => x.c !== v.c && x.a === v.a && x.s.some((s) => v.s.includes(s))));
+  const same = rank([...new Set(v.s.flatMap((s) => IDX.bySong[v.a + "/" + s] || []))].filter((x) => x.c !== v.c));
   const next = [...same.filter((x) => !watched[x.c]), ...same.filter((x) => watched[x.c])].slice(0, 8);
   const more = rank(IDX.byReactor[v.c].filter((x) => x.id !== id), "new").slice(0, 6);
-  const s0 = IDX.song[v.a + "/" + v.s[0]];
+  const s0 = { title: IDX.title[v.a + "/" + v.s[0]] };
   watched[v.c] = Date.now(); store.set("watched", watched);
   pager = null;
   return `<div class="split">
@@ -333,7 +340,8 @@ rotation = between 0.8 and 1.2, reshuffled every day</div>
     <p>Two more rules keep the page from collapsing back into a popularity list. A reactor's second video counts for about half of their first, so one channel cannot fill a page. And on a watch page, the next suggestions put reactors you have not watched ahead of ones you have.</p>
     <p>Raw view order is still one tap away under Most viewed, so you can see the difference for yourself.</p>
     <h2>How videos get here</h2>
-    <p>A scheduled job searches YouTube for reactions to songs in the catalog. A rules classifier scores each result and explains its reasoning, and an AI model gives a second opinion. Matches that either is confident about are published automatically, and everything uncertain waits for a person to approve it. Anything published can be removed by a person afterwards.</p>
+    <p>A scheduled job searches YouTube for reactions to songs in the catalog, and reads the upload lists of the reactors already here. A rules classifier scores each video and explains its reasoning, and an AI model gives a second opinion. Matches that both are confident about are published automatically, and everything uncertain waits for a person to approve it. Anything published can be removed by a person afterwards.</p>
+    <p>The artist list grows by itself. An artist gets a page once five different reactors on the site have covered them, and a song once three have, so the catalog follows what reactors actually listen to.</p>
     <h2>Where the views go</h2>
     <p>Fresh Ears hosts no video. Everything plays in YouTube's own player, on the reactor's own upload, and every reactor page links to their channel so you can subscribe there.</p>
     <p class="muted">Catalog last built ${new Date(DB.generatedAt).toLocaleString()}.</p></div>`;
@@ -341,30 +349,45 @@ rotation = between 0.8 and 1.2, reshuffled every day</div>
 const notFound = () => { pager = null; return `<div class="empty">That page does not exist, or the video was removed.<br><br><a class="btn" href="#/">Back to the start</a></div>`; };
 
 // ---------------------------------------------------------------- router
-/* Each route says which artists' videos it needs: a list of artist ids, or ALL. Pages that span every
-   artist (the full feed) load everything; an artist, song or watch page loads one file. */
-const ALL = "all";
+/* Each route says which files it needs, as keys: "a:<artist id>", "r:<channel id>", "discover", "songs".
+   The list is worked out again after every load, so a watch page can ask for the artist first and,
+   once it knows who made the video, for that reactor. */
+const mine = () => [...following].filter((id) => DB.reactors[id]).map((id) => "r:" + id);
 const routes = [
-  [/^$/, home, "home", () => []], [/^discover$/, discover, "discover", () => ALL], [/^artists$/, artists, "artists", () => []],
-  [/^artist\/([\w-]+)$/, artist, "artists", (a) => [a]], [/^song\/([\w-]+)\/([\w-]+)$/, song, "artists", (a) => [a]],
-  [/^reactors$/, reactorsView, "reactors", () => []], [/^reactor\/([\w-]+)$/, reactor, "reactors", (id) => DB.reactors[id]?.a || []],
-  [/^watch\/(?:([\w-]+)\/)?([\w-]+)$/, watch, "", (a, id) => a ? [a] : IDX.video[id] ? [IDX.video[id].a] : ALL],   // old links had no artist
-  [/^following$/, followingView, "following", () => [...new Set([...following].flatMap((id) => DB.reactors[id]?.a || []))]],
+  [/^$/, home, "home", () => mine().slice(0, 20)], [/^discover$/, discover, "discover", () => ["discover"]], [/^artists$/, artists, "artists", () => []],
+  [/^artist\/([\w-]+)$/, artist, "artists", (a) => ["a:" + a]], [/^song\/([\w-]+)\/([\w-]+)$/, song, "artists", (a) => ["a:" + a]],
+  [/^reactors$/, reactorsView, "reactors", () => []], [/^reactor\/([\w-]+)$/, reactor, "reactors", (id) => ["r:" + id]],
+  [/^watch\/(?:([\w-]+)\/)?([\w-]+)$/, watch, "", (a, id) => IDX.video[id] ? ["a:" + IDX.video[id].a, "r:" + IDX.video[id].c] : a ? ["a:" + a] : []],
+  [/^following$/, followingView, "following", mine],
   [/^about$/, about, "", () => []],
 ];
-const loading = {};            // artist id -> promise of that artist's videos being in DB.videos
+const loading = {};            // key -> promise of that file being loaded
+const exists = (key) => key[1] !== ":" || (key[0] === "a" ? IDX.artist : DB.reactors)[key.slice(2)];
+const fileOf = (key) => key.startsWith("a:") ? `data/artists/${key.slice(2)}.json` : key.startsWith("r:") ? `data/reactors/${key.slice(2)}.json` : `data/${key}.json`;
 function addVideo(v) {
   if (IDX.video[v.id] || !DB.reactors[v.c]) return;
   IDX.video[v.id] = v;
   DB.videos.push(v);
   (IDX.byReactor[v.c] ||= []).push(v);
+  (IDX.byArtist[v.a] ||= []).push(v);
   for (const s of v.s) (IDX.bySong[v.a + "/" + s] ||= []).push(v);
 }
-function loadArtist(id) {
-  return loading[id] ||= fetch(`data/artists/${id}.json`, { cache: "no-cache" })
+function take(key, d) {
+  if (key === "songs") { SEARCH = d.songs; return; }
+  Object.assign(IDX.title, d.songs || {});
+  if (key.startsWith("a:")) {
+    IDX.full[d.artist.id] = d.artist;
+    for (const s of d.artist.songs) { IDX.song[d.artist.id + "/" + s.id] = s; IDX.title[d.artist.id + "/" + s.id] = s.title; }
+  }
+  if (key.startsWith("r:")) IDX.about[key.slice(2)] = d.about;
+  d.videos.forEach(addVideo);
+  if (key === "discover") DISC = d.videos.map((v) => IDX.video[v.id]).filter(Boolean);
+}
+function load(key) {
+  return loading[key] ||= fetch(fileOf(key), { cache: "no-cache" })
     .then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
-    .then((d) => { d.videos.forEach(addVideo); loading[id].done = true; })
-    .catch((e) => { delete loading[id]; throw e; });
+    .then((d) => { take(key, d); loading[key].done = true; })
+    .catch((e) => { delete loading[key]; throw e; });
 }
 let lastPath = null;
 function render(keepScroll) {
@@ -374,10 +397,10 @@ function render(keepScroll) {
   const here = location.hash;
   const args = hit ? path.match(hit[0]).slice(1) : [];
   const need = hit ? hit[3](...args) : [];
-  const missing = (need === ALL ? DB.artists.map((a) => a.id) : need).filter((id) => IDX.artist[id] && !loading[id]?.done);
+  const missing = need.filter((key) => exists(key) && !loading[key]?.done);
   if (missing.length) {
     if (path !== lastPath) $view.innerHTML = `<p class="muted">Loading reactions…</p>`;
-    Promise.all(missing.map(loadArtist)).then(() => { if (location.hash === here) render(keepScroll); },
+    Promise.all(missing.map(load)).then(() => { if (location.hash === here) render(keepScroll); },
       () => { if (location.hash === here) $view.innerHTML = `<div class="empty">Those reactions did not load. Check your connection and reload the page.</div>`; });
     return;
   }
@@ -391,13 +414,15 @@ function render(keepScroll) {
   lastPath = path;
 }
 const scope = () => /^song\//.test(lastPath) ? "song" : /^reactors$/.test(lastPath) ? "reactors" : "discover";
+function refocus(id) { const box = document.getElementById(id); box.focus(); box.setSelectionRange(box.value.length, box.value.length); }
 
 document.addEventListener("click", (e) => {
-  const t = e.target.closest("[data-set],[data-more],[data-more-reactors],[data-follow],[data-play]");
+  const t = e.target.closest("[data-set],[data-more],[data-more-reactors],[data-more-artists],[data-follow],[data-play]");
   if (!t) return;
   if (t.dataset.set) { filters[scope()][t.dataset.set] = t.dataset.value; filters.reactors.limit = 60; render(true); }
   else if ("more" in t.dataset) fillGrid();
   else if ("moreReactors" in t.dataset) { filters.reactors.limit = (filters.reactors.limit || 60) + 60; render(true); }
+  else if ("moreArtists" in t.dataset) { filters.artists.limit += 120; render(true); }
   else if (t.dataset.follow) {
     const id = t.dataset.follow;
     following.has(id) ? following.delete(id) : following.add(id);
@@ -408,14 +433,14 @@ document.addEventListener("click", (e) => {
   }
 });
 document.addEventListener("change", (e) => {
-  if (e.target.id === "f-song") { filters.discover.song = e.target.value; render(true); }
   if (e.target.id === "f-fresh") { filters.discover.fresh = e.target.checked; render(true); }
 });
 document.addEventListener("input", (e) => {
+  if (e.target.id === "f-aq") { filters.artists = { q: e.target.value, limit: 60 }; render(true); refocus("f-aq"); }
   if (e.target.id !== "f-rq") return;
   filters.reactors.q = e.target.value; filters.reactors.limit = 60;
   render(true);
-  const box = document.getElementById("f-rq"); box.focus(); box.setSelectionRange(box.value.length, box.value.length);
+  refocus("f-rq");
 });
 
 // ---------------------------------------------------------------- search
@@ -423,8 +448,12 @@ const $q = document.getElementById("q"), $results = document.getElementById("res
 function search() {
   const q = $q.value.trim().toLowerCase();
   if (!q || !DB) return $results.classList.remove("open");
-  const songs = DB.artists.flatMap((a) => a.songs.filter((s) => s.title.toLowerCase().includes(q)).map((s) => `<a href="#/song/${a.id}/${s.id}"><span>${esc(s.title)}</span><small>Song · ${esc(a.name)}</small></a>`));
-  const arts = DB.artists.filter((a) => a.name.toLowerCase().includes(q)).map((a) => `<a href="#/artist/${a.id}"><span>${esc(a.name)}</span><small>Artist</small></a>`);
+  if (!SEARCH) load("songs").then(() => { if ($q.value.trim()) search(); }, () => {});   // every song title, fetched on first use
+  const starts = (name) => name.toLowerCase().startsWith(q) ? 0 : 1;               // names that begin with the query first
+  const songs = (SEARCH || []).filter((s) => s[2].toLowerCase().includes(q)).sort((a, b) => starts(a[2]) - starts(b[2]))
+    .map((s) => `<a href="#/song/${s[0]}/${s[1]}"><span>${esc(s[2])}</span><small>Song · ${esc(IDX.artist[s[0]]?.name)}</small></a>`);
+  const arts = DB.artists.filter((a) => a.name.toLowerCase().includes(q)).sort((a, b) => starts(a.name) - starts(b.name)).slice(0, 6)
+    .map((a) => `<a href="#/artist/${a.id}"><span>${esc(a.name)}</span><small>Artist · ${plural(a.n, "reaction")}</small></a>`);
   const reactors = Object.entries(DB.reactors).filter(([, r]) => r.t.toLowerCase().includes(q)).sort((a, b) => (a[1].subs ?? 5e4) - (b[1].subs ?? 5e4)).slice(0, 7)
     .map(([id, r]) => `<a href="#/reactor/${id}">${avatar(r)}<span>${esc(r.t)}</span><small>${tierOf(r).label}</small></a>`);
   const html = [...arts, ...songs.slice(0, 6), ...reactors].join("");
@@ -442,15 +471,10 @@ document.addEventListener("click", (e) => { if (!e.target.closest(".search") || 
 // ---------------------------------------------------------------- boot
 fetch("data/catalog.json", { cache: "no-cache" }).then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); }).then((data) => {
   DB = data;
-  for (const a of DB.artists) { IDX.artist[a.id] = a; for (const s of a.songs) IDX.song[a.id + "/" + s.id] = s; }
-  const first = DB.videos || DB.feed;
+  for (const a of DB.artists) IDX.artist[a.id] = a;
+  Object.assign(IDX.title, DB.songs);
   DB.videos = [];
-  first.forEach(addVideo);
-  if (!DB.feed) {                // the older single-file catalog: everything is already here, so derive the counts
-    DB.feed = DB.videos; DB.total = DB.videos.length;
-    for (const a of DB.artists) { a.n = DB.videos.filter((v) => v.a === a.id).length; loading[a.id] = Object.assign(Promise.resolve(), { done: true }); for (const s of a.songs) s.n = IDX.bySong[a.id + "/" + s.id]?.length || 0; }
-    for (const [id, r] of Object.entries(DB.reactors)) { if (!IDX.byReactor[id]) { delete DB.reactors[id]; continue; } r.k = IDX.byReactor[id].length; r.a = [...new Set(IDX.byReactor[id].map((v) => v.a))]; }
-  }
+  DB.feed.forEach(addVideo);
   window.addEventListener("hashchange", () => { $results.classList.remove("open"); render(); });
   render();
 }).catch(() => { $view.innerHTML = `<div class="empty">The catalog did not load. Check your connection and reload the page.</div>`; });

@@ -61,23 +61,25 @@ async function ghError(r, what) {
 const store = LOCAL ? localStore : gh;
 
 // ---------------------------------------------------------------- state
-const S = { cands: {}, unplaced: {}, gapq: "", reactors: {}, decisions: [], sha: null, auto: [], runs: [], settings: {}, catalog: null, songs: {}, tab: "queue",
+const S = { cands: {}, unplaced: {}, gapq: "", reactors: {}, decisions: [], sha: null, auto: [], runs: [], settings: {}, catalog: null, songs: {}, summary: {}, pub: [], tab: "queue",
   staged: ls.get("staged", []), edits: {}, reviewer: ls.get("reviewer", "owner"), qf: { band: "all", sort: "unsure" }, qlimit: 30, flash: null, pubq: "", scoreBy: "all" };
 const stagedIds = () => new Set(S.staged.map((d) => d.videoId));
 const decidedIds = () => new Set(S.decisions.map((d) => d.videoId));
 const pending = () => { const d = decidedIds(); return Object.values(S.cands).filter((c) => !d.has(c.id)); };
 
 async function load() {
-  const [unplaced, cands, reactors, decisions, auto, runs, settings, catalog] = await Promise.all([
+  // The big files (the automatic log, the pile of heard reactions) are never downloaded: data/summary.json has their counts.
+  const [unplaced, cands, reactors, decisions, summary, runs, settings, hand, grown, catalog] = await Promise.all([
     store.read("data/unplaced.json"), store.read("data/candidates.json"), store.read("data/reactors.json"), store.read("data/decisions.json", true),
-    store.read("data/decisions_auto.json"), store.read("data/runs.json"), store.read("config/settings.json"),
+    store.read("data/summary.json"), store.read("data/runs.json"), store.read("config/settings.json"),
+    store.read("config/artists.json"), store.read("data/grown.json"),
     fetch("data/catalog.json", { cache: "no-store" }).then((r) => r.json()),
   ]);
-  // the public catalog is an index plus one file per artist; the Published tab needs every video
-  if (!catalog.videos) catalog.videos = (await Promise.all(catalog.artists.map((a) => fetch(`data/artists/${a.id}.json`, { cache: "no-store" }).then((r) => r.ok ? r.json() : { videos: [] })))).flatMap((d) => d.videos);
-  Object.assign(S, { unplaced: unplaced.json || {}, cands: cands.json || {}, reactors: reactors.json || {}, decisions: decisions.json || [], sha: decisions.sha, auto: auto.json || [], runs: runs.json || [], settings: settings.json || {}, catalog });
+  Object.assign(S, { unplaced: unplaced.json || {}, cands: cands.json || {}, reactors: reactors.json || {}, decisions: decisions.json || [], sha: decisions.sha, summary: summary.json || {}, runs: runs.json || [], settings: settings.json || {}, catalog, pub: [] });
+  // every song of every artist, hand-written (config/artists.json) and added automatically (data/grown.json)
+  const g = grown.json || { artists: [], songs: {} };
   S.songs = {};
-  for (const a of catalog.artists) S.songs[a.id] = a.songs;
+  for (const a of [...((hand.json || {}).artists || []), ...g.artists]) S.songs[a.id] ||= [...a.songs, ...(g.songs[a.id] || [])];
   // Keep every staged decision that is not already in the saved log, even if the pipeline moved the
   // video meanwhile (for example auto-approved it): the build step lets a person's call win.
   const done = decidedIds();
@@ -152,7 +154,7 @@ function scoreView() {
   const reviewers = [...new Set(human.map((d) => d.by))];
   const rows = human.filter((d) => S.scoreBy === "all" || d.by === S.scoreBy);
   const agree = rows.filter((d) => d.verdict === d.action).length, corrected = rows.filter((d) => d.corrected).length;
-  const seed = S.auto.filter((d) => d.by === "seed").length, auto = S.auto.filter((d) => d.by === "auto").length;
+  const by = S.summary.auto || {}, seed = by.seed || 0, auto = Object.entries(by).reduce((n, [k, v]) => n + (k === "seed" ? 0 : v), 0);
   const removed = S.decisions.filter((d) => d.action === "remove").length;
   let earned = null;
   for (const t of [0.9, 0.95, 0.97, 0.99]) { const x = rows.filter((d) => d.confidence >= t); if (x.length >= 50 && x.filter((d) => d.action === "approve" && !d.corrected).length / x.length >= 0.98) { earned = t; break; } }
@@ -181,7 +183,7 @@ function scoreView() {
         ? `Yes, at ${pct(earned)} and above: at least 50 reviewed decisions there and 98% or more approved with no song fix. To switch it on, set <code>autoApproveThreshold</code> to <code>${earned}</code> in <code>config/settings.json</code>.`
         : `Not yet. The bar is 50 reviewed decisions at one confidence level with 98% approved and no song fixes. At 95% and above you have reviewed ${top.length}, and approved ${top.filter((d) => d.action === "approve" && !d.corrected).length} cleanly.`}
         Auto-approval is currently <b>${thr == null ? "off" : "on at " + pct(thr)}</b>.</p>
-      <p class="muted" style="margin-top:10px;max-width:75ch">Not counted above: ${seed.toLocaleString()} videos approved in bulk at 95% or more to seed the site, and ${auto.toLocaleString()} approved automatically (${S.auto.filter((d) => d.rule === "claude").length.toLocaleString()} of them on Claude's call). They show how often the classifier was trusted, not how often it was right.</p></div>`;
+      <p class="muted" style="margin-top:10px;max-width:75ch">Not counted above: ${seed.toLocaleString()} videos approved in bulk at 95% or more to seed the site, and ${auto.toLocaleString()} approved automatically: ${(by.claude || 0).toLocaleString()} on Claude's reading of the full video details, ${(by.titles || 0).toLocaleString()} where Claude's reading of the title and the rules agreed, and ${(by.threshold || 0).toLocaleString()} on the rules alone. They show how often the classifier was trusted, not how often it was right.</p></div>`;
 }
 
 // ---------------------------------------------------------------- catalog gaps
@@ -229,14 +231,24 @@ function runsView() {
       ${[...S.runs].reverse().map((r) => `<tr><td>${new Date(r.id).toLocaleString()}</td><td>${esc(r.mode)}</td><td>${r.units}</td><td>${r.queries.length}${r.sweep ? ` + ${r.sweep.channels} channels` : ""}</td><td>${r.found ?? ""}</td><td>${r.queued ?? ""}</td><td>${r.filtered ?? ""}</td><td>${r.unplaced ?? ""}</td><td>${r.autoApproved ?? ""}</td><td>${r.ai ? `${r.ai.calls} reviewed, $${(r.ai.usd || 0).toFixed(3)}${r.aiHeld ? `, held ${r.aiHeld}` : ""}${r.ai.error ? ` <span style="color:var(--bad)">${esc(r.ai.error)}</span>` : ""}` : ""}</td><td>${r.error ? `<span style="color:var(--bad)">${esc(r.error)}</span>` : r.refreshed ? `refreshed ${r.refreshed.videos} videos` : ""}</td></tr>`).join("") || `<tr><td colspan="11" class="muted">No runs yet.</td></tr>`}</tbody></table></div>
     ${S.runs.length && S.runs[S.runs.length - 1].filteredExamples?.length ? `<h3 style="margin:24px 0 10px">Filtered out in the last run, never queued</h3><div class="panel tablewrap"><table><tbody>${S.runs[S.runs.length - 1].filteredExamples.map((x) => `<tr><td>${pct(x.confidence)}</td><td><a href="https://www.youtube.com/watch?v=${x.id}" target="_blank" rel="noopener">${esc(x.title)}</a></td><td class="muted">${esc(x.why)}</td></tr>`).join("")}</tbody></table></div>` : ""}`;
 }
+/* The site is too big to list whole. Type an artist's or reactor's name and their videos are fetched. */
+async function findPublished() {
+  const q = S.pubq.trim().toLowerCase();
+  if (q.length < 2) { S.pub = []; return; }
+  const files = [...S.catalog.artists.filter((a) => a.name.toLowerCase().includes(q)).slice(0, 3).map((a) => `data/artists/${a.id}.json`),
+    ...Object.entries(S.catalog.reactors).filter(([, r]) => r.t.toLowerCase().includes(q)).slice(0, 3).map(([id]) => `data/reactors/${id}.json`)];
+  const got = await Promise.all(files.map((f) => fetch(f, { cache: "no-store" }).then((r) => r.ok ? r.json() : { videos: [] }, () => ({ videos: [] }))));
+  if (S.pubq.trim().toLowerCase() !== q) return;      // the box changed while this was loading
+  const seen = new Set();
+  S.pub = got.flatMap((d) => d.videos).filter((v) => !seen.has(v.id) && seen.add(v.id)).sort((a, b) => b.v - a.v);
+}
 function publishedView() {
-  const q = S.pubq.trim().toLowerCase(), staged = stagedIds();
-  const vids = S.catalog.videos.filter((v) => !q || v.t.toLowerCase().includes(q) || (S.catalog.reactors[v.c]?.t || "").toLowerCase().includes(q));
-  return `<div class="filters"><input type="search" id="pubq" placeholder="Find a published video or reactor" value="${esc(S.pubq)}" style="flex:1 1 280px"></div>
-    <p class="note">${vids.length.toLocaleString()} of ${S.catalog.videos.length.toLocaleString()} published. Removing takes a video off the site and stops it being queued again.</p>
-    <div class="panel tablewrap"><table><tbody>${vids.slice(0, 60).map((v) => `<tr><td><a href="./#/watch/${v.a}/${v.id}" target="_blank">${esc(v.t)}</a></td><td class="muted">${esc(S.catalog.reactors[v.c]?.t)}</td><td class="muted">${esc(v.s.join(", "))}</td>
+  const staged = stagedIds(), vids = S.pub;
+  return `<div class="filters"><input type="search" id="pubq" placeholder="Type an artist's or a reactor's name" value="${esc(S.pubq)}" style="flex:1 1 280px"></div>
+    <p class="note">${S.catalog.total.toLocaleString()} videos are published. ${S.pubq.trim().length < 2 ? "Type a name to list that artist's or reactor's videos." : `${vids.length.toLocaleString()} found, most viewed first.`} Removing takes a video off the site and stops it being queued again.</p>
+    <div class="panel tablewrap"><table><tbody>${vids.slice(0, 200).map((v) => `<tr><td><a href="./#/watch/${v.a}/${v.id}" target="_blank">${esc(v.t)}</a></td><td class="muted">${esc(S.catalog.reactors[v.c]?.t)}</td><td class="muted">${esc(v.s.join(", "))}</td>
       <td>${staged.has(v.id) ? `<button class="btn sm" data-undo="${v.id}">Undo remove</button>` : `<button class="btn sm no" data-remove="${v.id}">Remove</button>`}</td></tr>`).join("")}</tbody></table></div>
-    ${vids.length > 60 ? `<p class="note" style="margin-top:12px">Showing the first 60. Search to narrow it down.</p>` : ""}`;
+    ${vids.length > 200 ? `<p class="note" style="margin-top:12px">Showing the first 200. Type more of the name to narrow it down.</p>` : ""}`;
 }
 function logView() {
   const rows = [...S.decisions].reverse().slice(0, 300);
@@ -294,7 +306,7 @@ document.addEventListener("click", async (e) => {
   else if (d.preview) { t.parentElement.innerHTML = `<iframe src="https://www.youtube-nocookie.com/embed/${d.preview}?autoplay=1&rel=0" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen referrerpolicy="strict-origin-when-cross-origin" title="Preview"></iframe>`; }
   else if ("qmore" in d) { S.qlimit += 30; render(); }
   else if (d.score) { S.scoreBy = d.score; render(); }
-  else if (d.remove) { const v = S.catalog.videos.find((x) => x.id === d.remove); S.staged.push({ videoId: v.id, action: "remove", by: S.reviewer, at: new Date().toISOString().replace(/\.\d+Z$/, "Z"), title: v.t.slice(0, 90) }); ls.set("staged", S.staged); render(); }
+  else if (d.remove) { const v = S.pub.find((x) => x.id === d.remove); S.staged.push({ videoId: v.id, action: "remove", by: S.reviewer, at: new Date().toISOString().replace(/\.\d+Z$/, "Z"), title: v.t.slice(0, 90) }); ls.set("staged", S.staged); render(); }
   else if ("run" in d) { t.disabled = true; t.textContent = "Running…"; try { S.flash = { ok: true, text: await store.run() }; if (LOCAL) await load(); } catch (err) { S.flash = { ok: false, text: err.message }; } render(); }
   else if (t.id === "stage-save") save();
   else if (t.id === "stage-clear") { S.staged = []; ls.set("staged", []); render(); }
@@ -302,7 +314,16 @@ document.addEventListener("click", async (e) => {
 document.addEventListener("change", (e) => { if (e.target.id === "reviewer") { S.reviewer = e.target.value.trim() || "owner"; ls.set("reviewer", S.reviewer); } });
 document.addEventListener("change", (e) => { if (e.target.id === "qf-artist") { S.qf.artist = e.target.value; S.qlimit = 30; render(); } });
 document.addEventListener("input", (e) => { if (e.target.id === "gapq") { S.gapq = e.target.value; document.getElementById("tab").innerHTML = gapsView(); const b = document.getElementById("gapq"); b.focus(); b.setSelectionRange(b.value.length, b.value.length); }
-  if (e.target.id === "pubq") { S.pubq = e.target.value; document.getElementById("tab").innerHTML = publishedView(); const b = document.getElementById("pubq"); b.focus(); b.setSelectionRange(b.value.length, b.value.length); } });
+  if (e.target.id === "pubq") {
+    S.pubq = e.target.value;
+    clearTimeout(S.pubTimer);
+    S.pubTimer = setTimeout(async () => {
+      await findPublished();
+      if (S.tab !== "published") return;
+      document.getElementById("tab").innerHTML = publishedView();
+      const b = document.getElementById("pubq"); b.focus(); b.setSelectionRange(b.value.length, b.value.length);
+    }, 300);
+  } });
 
 // ---------------------------------------------------------------- connect + boot
 function connectView(error) {
