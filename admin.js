@@ -96,6 +96,8 @@ function aiLine(c) {
 function queueList() {
   const f = S.qf;
   let list = pending().filter((c) => { const k = c.classifier.confidence; return f.band === "all" || (f.band === "hi" ? k >= 0.9 : f.band === "mid" ? k >= 0.5 && k < 0.9 : k < 0.5); });
+  if (f.ai && f.ai !== "all") list = list.filter((c) => (f.ai === "none" ? !c.ai : c.ai && c.ai.isReaction === (f.ai === "yes")));
+  if (f.artist && f.artist !== "all") list = list.filter((c) => c.classifier.artistId === f.artist);
   const key = { unsure: (c) => Math.abs(c.classifier.confidence - 0.5), high: (c) => -c.classifier.confidence, low: (c) => c.classifier.confidence, new: (c) => -new Date(c.publishedAt) }[f.sort];
   return list.sort((a, b) => key(a) - key(b));
 }
@@ -123,6 +125,8 @@ function queueView() {
   const list = queueList(), total = pending().length;
   const opt = (name, pairs, cur) => `<div class="seg">${pairs.map(([v, l]) => `<button data-qf="${name}|${v}" class="${cur === v ? "on" : ""}">${l}</button>`).join("")}</div>`;
   return `<div class="filters">${opt("band", [["all", "All"], ["hi", "90% and up"], ["mid", "50 to 90%"], ["lo", "Under 50%"]], S.qf.band)}
+      ${opt("ai", [["all", "Any Claude verdict"], ["yes", "Claude says approve"], ["no", "Claude says reject"]], S.qf.ai || "all")}
+      <select id="qf-artist" aria-label="Artist" style="height:38px;border-radius:999px;border:1px solid var(--line);background:var(--ink);color:var(--text);padding:0 12px"><option value="all">Every artist</option>${Object.keys(S.songs).map((a) => `<option value="${a}" ${S.qf.artist === a ? "selected" : ""}>${esc(a)}</option>`).join("")}</select>
       ${opt("sort", [["unsure", "Least certain first"], ["high", "Most confident"], ["low", "Least confident"], ["new", "Newest"]], S.qf.sort)}</div>
     <p class="note">${list.length} of ${total} waiting. Click a thumbnail to preview. Approving puts the video on the song pages shown; change them first if the classifier picked the wrong song.</p>
     ${list.length ? list.slice(0, S.qlimit).map(queueCard).join("") : `<div class="empty">The queue is empty. The next discovery run will add to it.</div>`}
@@ -181,7 +185,7 @@ function scoreView() {
 /* Real reactions to a registered artist whose song is not in the catalog. They never enter the
    queue. Add the song to config/artists.json and they are queued on the next run, or place one by hand. */
 function guessSong(title) {
-  const m = title.match(/\bren\b(?:\s*(?:x|&|ft\.?|feat\.?|and)\s+[\w ]+?)?\s*[-–—:|"“‘'(]+\s*([^-–—|()"”“’\[\]!?]{3,40})/i);
+  const m = title.match(/^[^-–—:|]{2,40}?\s*[-–—:|"“‘'(]+\s*([^-–—|()"”“’\[\]!?]{3,40})/i);
   if (!m) return null;
   const g = m[1].replace(/\b(reaction|reacts?|official|music video|lyric|first time|live|ft\.?|feat\.?).*$/i, "").trim().replace(/\s+/g, " ");
   return g.length >= 3 ? g.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase()) : null;
@@ -293,6 +297,7 @@ document.addEventListener("click", async (e) => {
   else if (t.id === "stage-clear") { S.staged = []; ls.set("staged", []); render(); }
 });
 document.addEventListener("change", (e) => { if (e.target.id === "reviewer") { S.reviewer = e.target.value.trim() || "owner"; ls.set("reviewer", S.reviewer); } });
+document.addEventListener("change", (e) => { if (e.target.id === "qf-artist") { S.qf.artist = e.target.value; S.qlimit = 30; render(); } });
 document.addEventListener("input", (e) => { if (e.target.id === "gapq") { S.gapq = e.target.value; document.getElementById("tab").innerHTML = gapsView(); const b = document.getElementById("gapq"); b.focus(); b.setSelectionRange(b.value.length, b.value.length); }
   if (e.target.id === "pubq") { S.pubq = e.target.value; document.getElementById("tab").innerHTML = publishedView(); const b = document.getElementById("pubq"); b.focus(); b.setSelectionRange(b.value.length, b.value.length); } });
 
