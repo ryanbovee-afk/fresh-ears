@@ -76,8 +76,10 @@ async function load() {
   Object.assign(S, { unplaced: unplaced.json || {}, cands: cands.json || {}, reactors: reactors.json || {}, decisions: decisions.json || [], sha: decisions.sha, auto: auto.json || [], runs: runs.json || [], settings: settings.json || {}, catalog });
   S.songs = {};
   for (const a of catalog.artists) S.songs[a.id] = a.songs;
-  const live = new Set([...Object.keys(S.cands), ...Object.keys(S.unplaced), ...catalog.videos.map((v) => v.id)]), done = decidedIds();
-  S.staged = S.staged.filter((d) => live.has(d.videoId) && !(done.has(d.videoId) && d.action !== "remove"));
+  // Keep every staged decision that is not already in the saved log, even if the pipeline moved the
+  // video meanwhile (for example auto-approved it): the build step lets a person's call win.
+  const done = decidedIds();
+  S.staged = S.staged.filter((d) => !(done.has(d.videoId) && d.action !== "remove"));
   ls.set("staged", S.staged);
 }
 
