@@ -84,7 +84,15 @@ async function load() {
 }
 
 // ---------------------------------------------------------------- queue
-function songsFor(c) { return S.edits[c.id] || new Set(c.classifier.songIds); }
+function songsFor(c) { return S.edits[c.id] || new Set(c.classifier.songIds.length ? c.classifier.songIds : (c.ai?.isReaction ? c.ai.songIds : [])); }
+/* Second opinion from Claude (pipeline/ai.py). Present only on videos reviewed since it was switched on. */
+const KIND = { reaction: "a reaction", official_or_artist_upload: "the artist's own upload", compilation_of_reactors: "a compilation", clip_short_or_teaser: "a clip or Short", commentary_without_listening: "commentary, not a listen", cover_or_remix: "a cover or remix", unrelated: "unrelated" };
+function aiLine(c) {
+  const o = c.ai; if (!o) return "";
+  const clash = o.isReaction !== (c.classifier.verdict === "approve");
+  return `<div class="verdict" style="margin-top:6px"><span class="pill ${o.isReaction ? "yes" : "no"}">Claude: ${o.isReaction ? "approve" : "reject"} · ${pct(o.confidence)}</span>
+    <span class="muted" style="font-size:.86rem">${clash ? `<b style="color:var(--volt)">Disagrees with the rules.</b> ` : ""}Reads as ${KIND[o.kind] || esc(o.kind)}. ${esc(o.reason)}${!c.classifier.songIds.length && o.songIds.length ? " <b>The song below is Claude's suggestion; the rules found none.</b>" : ""}</span></div>`;
+}
 function queueList() {
   const f = S.qf;
   let list = pending().filter((c) => { const k = c.classifier.confidence; return f.band === "all" || (f.band === "hi" ? k >= 0.9 : f.band === "mid" ? k >= 0.5 && k < 0.9 : k < 0.5); });
@@ -105,6 +113,7 @@ function queueCard(c) {
         <span>${compact(r.subs)} subscribers</span><span>${compact(c.views)} views</span><span>${new Date(c.publishedAt).toLocaleDateString()}</span><span>found by ${esc(c.foundBy.split(":").slice(0, 2).join(": "))}</span></div>
       <div class="verdict"><span class="pill ${yes ? "yes" : "no"}">Classifier: ${yes ? "approve" : "reject"} · ${pct(k.confidence)}</span>
         <div class="conf" title="Confidence ${pct(k.confidence)}. The mark is the 50% line."><i style="width:${pct(k.confidence)};background:var(--${yes ? "good" : "bad"})"></i></div></div>
+      ${aiLine(c)}
       <ul class="why">${k.reasons.map((x) => `<li><b class="${x.w > 0 ? "p" : x.w < 0 ? "n" : "z"}">${x.w > 0 ? "+" : ""}${x.w === 0 ? "cap" : x.w.toFixed(1)}</b><span>${esc(x.t)}</span></li>`).join("")}</ul>
       <div class="songsel"><span class="muted" style="font-size:.85rem">Song:</span>${chips || `<span class="muted" style="font-size:.85rem">none matched</span>`}<button data-songs-open="${c.id}">${open ? "Done" : "Change"}</button></div>
       <div class="acts"><button class="btn sm yes" data-decide="approve|${c.id}" ${sel.size ? "" : "disabled title='Pick a song first'"}>Approve</button><button class="btn sm no" data-decide="reject|${c.id}">Reject</button></div>
@@ -123,7 +132,8 @@ function decide(action, id, assigned) {
   const c = S.cands[id] || S.unplaced[id], k = c.classifier, songs = assigned || [...songsFor(c)];
   const corrected = action === "approve" && (!!assigned || songs.length !== k.songIds.length || songs.some((s) => !k.songIds.includes(s)));
   S.staged.push({ videoId: id, action, by: S.reviewer, at: new Date().toISOString().replace(/\.\d+Z$/, "Z"), confidence: k.confidence, verdict: k.verdict,
-    songIds: action === "approve" ? songs : k.songIds, corrected, classifierVersion: k.version, title: c.title.slice(0, 90), channelTitle: c.channelTitle });
+    songIds: action === "approve" ? songs : k.songIds, corrected, classifierVersion: k.version, title: c.title.slice(0, 90), channelTitle: c.channelTitle,
+    ...(c.ai ? { ai: { verdict: c.ai.isReaction ? "approve" : "reject", confidence: c.ai.confidence, model: c.ai.model } } : {}) });
   ls.set("staged", S.staged);
 }
 
@@ -152,6 +162,13 @@ function scoreView() {
     <div class="panel tablewrap" style="margin-bottom:20px"><table><thead><tr><th>Classifier confidence</th><th>Reviewed</th><th>You approved</th><th>You rejected</th><th>Song fixed</th><th>Classifier agreed</th></tr></thead><tbody>
       ${BANDS.map(([lo, hi, label]) => { const x = rows.filter((d) => d.confidence >= lo && d.confidence < hi); const a = x.filter((d) => d.action === "approve").length; const ag = x.filter((d) => d.verdict === d.action).length;
         return `<tr><td>${label}</td><td>${x.length}</td><td>${a}</td><td>${x.length - a}</td><td>${x.filter((d) => d.corrected).length}</td><td>${x.length ? pct(ag / x.length) : "n/a"}</td></tr>`; }).join("")}</tbody></table></div>
+    ${(() => { const x = rows.filter((d) => d.ai); if (!x.length) return `<div class="panel" style="margin-bottom:20px"><h3 style="margin-bottom:8px">Claude's second opinion</h3><p class="muted" style="max-width:75ch">No reviewed decisions carry a Claude opinion yet. It is recorded on each decision from now on, and this panel will show how often it agrees with you next to the rules.</p></div>`;
+      const ag = x.filter((d) => d.ai.verdict === d.action).length, ru = x.filter((d) => d.verdict === d.action).length;
+      const saidYes = x.filter((d) => d.ai.verdict === "approve"), saidNo = x.filter((d) => d.ai.verdict === "reject");
+      return `<div class="panel" style="margin-bottom:20px"><h3 style="margin-bottom:8px">Claude's second opinion</h3>
+        <p class="muted" style="max-width:75ch">On the ${x.length} decisions where Claude also gave an opinion: Claude agreed with you on <b>${pct(ag / x.length)}</b>, the rules on <b>${pct(ru / x.length)}</b>.
+        When Claude said approve you approved ${saidYes.filter((d) => d.action === "approve").length} of ${saidYes.length}; when it said reject you rejected ${saidNo.filter((d) => d.action === "reject").length} of ${saidNo.length}.
+        Claude never approves on its own. It can only hold back a video the rules would have auto-approved (<code>ai.holdAutoApprove</code> in <code>config/settings.json</code>).</p></div>`; })()}
     <div class="panel"><h3 style="margin-bottom:8px">Has it earned auto-approval?</h3>
       <p class="muted" style="max-width:75ch">${earned != null
         ? `Yes, at ${pct(earned)} and above: at least 50 reviewed decisions there and 98% or more approved with no song fix. To switch it on, set <code>autoApproveThreshold</code> to <code>${earned}</code> in <code>config/settings.json</code>.`
@@ -173,17 +190,19 @@ function gapsView() {
   const done = decidedIds(), staged = stagedIds();
   const all = Object.values(S.unplaced).filter((c) => !done.has(c.id));
   const counts = {};
-  for (const c of all) { const g = guessSong(c.title); if (g) counts[g] = (counts[g] || 0) + 1; }
+  const names = {};   // lowercase -> first spelling seen, so "Halfway House" and "HALFWAYHOUSE" spellings each group
+  const gapSong = (c) => { const t = c.ai?.isReaction && c.ai.otherSongs?.[0]; if (!t) return c.ai ? null : guessSong(c.title); const k = t.toLowerCase(); return (names[k] ||= t); };
+  for (const c of all) { const g = gapSong(c); if (g) counts[g] = (counts[g] || 0) + 1; }
   const top = Object.entries(counts).filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).slice(0, 18);
-  const q = S.gapq.toLowerCase(), rows = all.filter((c) => !q || c.title.toLowerCase().includes(q));
-  const songs = Object.entries(S.songs).flatMap(([aid, list]) => list.map((x) => `<option value="${x.id}">${esc(x.title)}</option>`)).join("");
+  const q = S.gapq.toLowerCase(), rows = all.filter((c) => !q || c.title.toLowerCase().includes(q) || (gapSong(c) || "").toLowerCase() === q);
+  const songs = (c) => (S.songs[c.classifier.artistId] || []).map((x) => `<option value="${x.id}">${esc(x.title)}</option>`).join("");
   return `<p class="note">${all.length} videos look like real reactions, but to songs that are not in the catalog, so they have no page to live on. They stay out of the queue. Add a song to <code>config/artists.json</code> and its reactions are queued on the next run at no quota cost.</p>
     ${top.length ? `<h3 style="margin-bottom:10px">Songs people are reacting to that the catalog is missing</h3><div class="songsel" style="margin-bottom:20px">${top.map(([g, n]) => `<button data-gap="${esc(g)}" class="${S.gapq === g ? "on" : ""}">${esc(g)} · ${n}</button>`).join("")}${S.gapq ? `<button data-gap="">Show all</button>` : ""}</div>` : ""}
     <div class="filters"><input type="search" id="gapq" placeholder="Find an unplaced video by title" value="${esc(S.gapq)}" style="flex:1 1 280px"></div>
     <div class="panel tablewrap"><table><tbody>${rows.slice(0, 80).map((c) => staged.has(c.id)
       ? `<tr><td colspan="3" class="muted">Staged · ${esc(c.title)}</td><td><button class="btn sm" data-undo="${c.id}">Undo</button></td></tr>`
-      : `<tr><td><a href="https://www.youtube.com/watch?v=${c.id}" target="_blank" rel="noopener">${esc(c.title)}</a></td><td class="muted">${esc(c.channelTitle)}</td>
-        <td><select id="gs-${c.id}" aria-label="Song" style="height:34px;border-radius:8px;border:1px solid var(--line);background:var(--ink);max-width:170px"><option value="">It belongs to…</option>${songs}</select></td>
+      : `<tr><td><a href="https://www.youtube.com/watch?v=${c.id}" target="_blank" rel="noopener">${esc(c.title)}</a></td><td class="muted">${esc(c.channelTitle)}${c.ai ? `<br><span style="font-size:.8rem;color:var(--${c.ai.isReaction ? "good" : "bad"})">Claude: ${c.ai.isReaction ? (c.ai.otherSongs?.[0] ? "reaction to " + esc(c.ai.otherSongs[0]) : "a reaction") : "not a reaction, reads as " + (KIND[c.ai.kind] || esc(c.ai.kind))}</span>` : ""}</td>
+        <td><select id="gs-${c.id}" aria-label="Song" style="height:34px;border-radius:8px;border:1px solid var(--line);background:var(--ink);max-width:170px"><option value="">It belongs to…</option>${songs(c)}</select></td>
         <td style="white-space:nowrap"><button class="btn sm yes" data-place="${c.id}">Approve</button> <button class="btn sm no" data-decide="reject|${c.id}">Reject</button></td></tr>`).join("") || `<tr><td class="muted">Nothing unplaced.</td></tr>`}</tbody></table></div>
     ${rows.length > 80 ? `<p class="note" style="margin-top:12px">Showing 80 of ${rows.length}.</p>` : ""}`;
 }
@@ -196,11 +215,11 @@ function runsView() {
   return `<div class="tiles">
       <div class="panel"><strong>${used.toLocaleString()}</strong><span>quota units used in the last 24 hours, of 10,000 free per day</span></div>
       <div class="panel"><strong>${total.toLocaleString()}</strong><span>units across the ${S.runs.length} runs on record</span></div>
-      <div class="panel"><strong>$0</strong><span>cost: the YouTube quota, the classifier and the scheduler are all free</span></div>
+      <div class="panel"><strong>$${S.runs.reduce((n, r) => n + (r.ai?.usd || 0), 0).toFixed(2)}</strong><span>spent on Claude second opinions across these runs. YouTube quota, the rules and the scheduler are free</span></div>
     </div>
     <div class="filters"><button class="btn" data-run>Run discovery now</button><span class="muted" style="font-size:.88rem">A daily run costs about ${(100 * (d.searchesPerRun || 4) + (d.sweepChannelsPerRun || 60) + 30).toLocaleString()} units and is capped at ${(d.maxUnits || 600).toLocaleString()}.</span></div>
-    <div class="panel tablewrap"><table><thead><tr><th>Run</th><th>Mode</th><th>Units</th><th>Searches</th><th>New videos</th><th>Queued</th><th>Filtered out</th><th>No catalog song</th><th>Auto-approved</th><th>Note</th></tr></thead><tbody>
-      ${[...S.runs].reverse().map((r) => `<tr><td>${new Date(r.id).toLocaleString()}</td><td>${esc(r.mode)}</td><td>${r.units}</td><td>${r.queries.length}${r.sweep ? ` + ${r.sweep.channels} channels` : ""}</td><td>${r.found ?? ""}</td><td>${r.queued ?? ""}</td><td>${r.filtered ?? ""}</td><td>${r.unplaced ?? ""}</td><td>${r.autoApproved ?? ""}</td><td>${r.error ? `<span style="color:var(--bad)">${esc(r.error)}</span>` : r.refreshed ? `refreshed ${r.refreshed.videos} videos` : ""}</td></tr>`).join("") || `<tr><td colspan="10" class="muted">No runs yet.</td></tr>`}</tbody></table></div>
+    <div class="panel tablewrap"><table><thead><tr><th>Run</th><th>Mode</th><th>Units</th><th>Searches</th><th>New videos</th><th>Queued</th><th>Filtered out</th><th>No catalog song</th><th>Auto-approved</th><th>Claude</th><th>Note</th></tr></thead><tbody>
+      ${[...S.runs].reverse().map((r) => `<tr><td>${new Date(r.id).toLocaleString()}</td><td>${esc(r.mode)}</td><td>${r.units}</td><td>${r.queries.length}${r.sweep ? ` + ${r.sweep.channels} channels` : ""}</td><td>${r.found ?? ""}</td><td>${r.queued ?? ""}</td><td>${r.filtered ?? ""}</td><td>${r.unplaced ?? ""}</td><td>${r.autoApproved ?? ""}</td><td>${r.ai ? `${r.ai.calls} reviewed, $${(r.ai.usd || 0).toFixed(3)}${r.aiHeld ? `, held ${r.aiHeld}` : ""}${r.ai.error ? ` <span style="color:var(--bad)">${esc(r.ai.error)}</span>` : ""}` : ""}</td><td>${r.error ? `<span style="color:var(--bad)">${esc(r.error)}</span>` : r.refreshed ? `refreshed ${r.refreshed.videos} videos` : ""}</td></tr>`).join("") || `<tr><td colspan="11" class="muted">No runs yet.</td></tr>`}</tbody></table></div>
     ${S.runs.length && S.runs[S.runs.length - 1].filteredExamples?.length ? `<h3 style="margin:24px 0 10px">Filtered out in the last run, never queued</h3><div class="panel tablewrap"><table><tbody>${S.runs[S.runs.length - 1].filteredExamples.map((x) => `<tr><td>${pct(x.confidence)}</td><td><a href="https://www.youtube.com/watch?v=${x.id}" target="_blank" rel="noopener">${esc(x.title)}</a></td><td class="muted">${esc(x.why)}</td></tr>`).join("")}</tbody></table></div>` : ""}`;
 }
 function publishedView() {
