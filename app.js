@@ -333,7 +333,7 @@ rotation = between 0.8 and 1.2, reshuffled every day</div>
     <p>Two more rules keep the page from collapsing back into a popularity list. A reactor's second video counts for about half of their first, so one channel cannot fill a page. And on a watch page, the next suggestions put reactors you have not watched ahead of ones you have.</p>
     <p>Raw view order is still one tap away under Most viewed, so you can see the difference for yourself.</p>
     <h2>How videos get here</h2>
-    <p>A scheduled job searches YouTube for reactions to songs in the catalog. A classifier scores each result and explains its reasoning. Confident matches are published automatically, a second AI opinion holds back anything doubtful, and everything uncertain waits for a person to approve it.</p>
+    <p>A scheduled job searches YouTube for reactions to songs in the catalog. A rules classifier scores each result and explains its reasoning, and an AI model gives a second opinion. Matches that either is confident about are published automatically, and everything uncertain waits for a person to approve it. Anything published can be removed by a person afterwards.</p>
     <h2>Where the views go</h2>
     <p>Fresh Ears hosts no video. Everything plays in YouTube's own player, on the reactor's own upload, and every reactor page links to their channel so you can subscribe there.</p>
     <p class="muted">Catalog last built ${new Date(DB.generatedAt).toLocaleString()}.</p></div>`;
