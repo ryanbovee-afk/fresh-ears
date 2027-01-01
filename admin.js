@@ -73,6 +73,8 @@ async function load() {
     store.read("data/decisions_auto.json"), store.read("data/runs.json"), store.read("config/settings.json"),
     fetch("data/catalog.json", { cache: "no-store" }).then((r) => r.json()),
   ]);
+  // the public catalog is an index plus one file per artist; the Published tab needs every video
+  if (!catalog.videos) catalog.videos = (await Promise.all(catalog.artists.map((a) => fetch(`data/artists/${a.id}.json`, { cache: "no-store" }).then((r) => r.ok ? r.json() : { videos: [] })))).flatMap((d) => d.videos);
   Object.assign(S, { unplaced: unplaced.json || {}, cands: cands.json || {}, reactors: reactors.json || {}, decisions: decisions.json || [], sha: decisions.sha, auto: auto.json || [], runs: runs.json || [], settings: settings.json || {}, catalog });
   S.songs = {};
   for (const a of catalog.artists) S.songs[a.id] = a.songs;
@@ -172,13 +174,14 @@ function scoreView() {
       return `<div class="panel" style="margin-bottom:20px"><h3 style="margin-bottom:8px">Claude's second opinion</h3>
         <p class="muted" style="max-width:75ch">On the ${x.length} decisions where Claude also gave an opinion: Claude agreed with you on <b>${pct(ag / x.length)}</b>, the rules on <b>${pct(ru / x.length)}</b>.
         When Claude said approve you approved ${saidYes.filter((d) => d.action === "approve").length} of ${saidYes.length}; when it said reject you rejected ${saidNo.filter((d) => d.action === "reject").length} of ${saidNo.length}.
-        Claude never approves on its own. It can only hold back a video the rules would have auto-approved (<code>ai.holdAutoApprove</code> in <code>config/settings.json</code>).</p></div>`; })()}
+        ${S.settings.ai?.autoApproveAt != null ? `Claude approves on its own when it calls a video a reaction with at least ${pct(S.settings.ai.autoApproveAt)} confidence and files it under a catalog song (<code>ai.autoApproveAt</code> in <code>config/settings.json</code>; set it to <code>null</code> to switch that off).` : "Claude never approves on its own."}
+        It also holds back a video the rules would have auto-approved when it disagrees (<code>ai.holdAutoApprove</code>).</p></div>`; })()}
     <div class="panel"><h3 style="margin-bottom:8px">Has it earned auto-approval?</h3>
       <p class="muted" style="max-width:75ch">${earned != null
         ? `Yes, at ${pct(earned)} and above: at least 50 reviewed decisions there and 98% or more approved with no song fix. To switch it on, set <code>autoApproveThreshold</code> to <code>${earned}</code> in <code>config/settings.json</code>.`
         : `Not yet. The bar is 50 reviewed decisions at one confidence level with 98% approved and no song fixes. At 95% and above you have reviewed ${top.length}, and approved ${top.filter((d) => d.action === "approve" && !d.corrected).length} cleanly.`}
         Auto-approval is currently <b>${thr == null ? "off" : "on at " + pct(thr)}</b>.</p>
-      <p class="muted" style="margin-top:10px;max-width:75ch">Not counted above: ${seed.toLocaleString()} videos approved in bulk at 95% or more to seed the site, and ${auto} approved automatically. They show how often the classifier was trusted, not how often it was right.</p></div>`;
+      <p class="muted" style="margin-top:10px;max-width:75ch">Not counted above: ${seed.toLocaleString()} videos approved in bulk at 95% or more to seed the site, and ${auto.toLocaleString()} approved automatically (${S.auto.filter((d) => d.rule === "claude").length.toLocaleString()} of them on Claude's call). They show how often the classifier was trusted, not how often it was right.</p></div>`;
 }
 
 // ---------------------------------------------------------------- catalog gaps
@@ -231,7 +234,7 @@ function publishedView() {
   const vids = S.catalog.videos.filter((v) => !q || v.t.toLowerCase().includes(q) || (S.catalog.reactors[v.c]?.t || "").toLowerCase().includes(q));
   return `<div class="filters"><input type="search" id="pubq" placeholder="Find a published video or reactor" value="${esc(S.pubq)}" style="flex:1 1 280px"></div>
     <p class="note">${vids.length.toLocaleString()} of ${S.catalog.videos.length.toLocaleString()} published. Removing takes a video off the site and stops it being queued again.</p>
-    <div class="panel tablewrap"><table><tbody>${vids.slice(0, 60).map((v) => `<tr><td><a href="./#/watch/${v.id}" target="_blank">${esc(v.t)}</a></td><td class="muted">${esc(S.catalog.reactors[v.c]?.t)}</td><td class="muted">${esc(v.s.join(", "))}</td>
+    <div class="panel tablewrap"><table><tbody>${vids.slice(0, 60).map((v) => `<tr><td><a href="./#/watch/${v.a}/${v.id}" target="_blank">${esc(v.t)}</a></td><td class="muted">${esc(S.catalog.reactors[v.c]?.t)}</td><td class="muted">${esc(v.s.join(", "))}</td>
       <td>${staged.has(v.id) ? `<button class="btn sm" data-undo="${v.id}">Undo remove</button>` : `<button class="btn sm no" data-remove="${v.id}">Remove</button>`}</td></tr>`).join("")}</tbody></table></div>
     ${vids.length > 60 ? `<p class="note" style="margin-top:12px">Showing the first 60. Search to narrow it down.</p>` : ""}`;
 }
