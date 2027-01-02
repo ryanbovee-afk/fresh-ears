@@ -238,6 +238,7 @@ function artist(id) {
 
 function song(aid, sid) {
   const a = IDX.full[aid], s = IDX.song[aid + "/" + sid];
+  if (a && !s && a.moved?.[sid]) { location.replace(`#/song/${aid}/${a.moved[sid]}`); return ""; }   // this page was merged into another
   if (!a || !s) return notFound();
   const all = IDX.bySong[aid + "/" + sid] || [], f = filters.song;
   const vids = rank(byTier(all, f.tier), f.sort);

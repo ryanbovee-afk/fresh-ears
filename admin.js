@@ -2,8 +2,9 @@
    It reads the queue from, and writes decisions to, a private store:
      - on localhost: the dev server (pipeline/tools/dev_server.py)
      - anywhere else: the private GitHub repo, using a token kept in this browser only
-   The only file it ever writes is data/decisions.json. A build step turns approvals
-   into the public catalog, so nothing reaches the site without a decision in that log. */
+   It writes two files only: data/decisions.json (approve, reject, remove) and data/fixes.json
+   (answers to the maintenance agent's proposals). A build step turns both into the public
+   catalog, so nothing reaches the site without an entry in one of those logs. */
 "use strict";
 
 const LOCAL = ["localhost", "127.0.0.1"].includes(location.hostname);
@@ -43,7 +44,7 @@ const gh = {
   },
   async write(path, json, sha, message) {
     const r = await gh.api(`contents/${path}`, { method: "PUT", body: JSON.stringify({ message, branch: "main", content: b64.enc(JSON.stringify(json, null, 1) + "\n"), ...(sha ? { sha } : {}) }) });
-    if (r.status === 409 || r.status === 422) throw new Error("The decision log changed since you loaded it. Reload the page and try again; your staged decisions are kept.");
+    if (r.status === 409 || r.status === 422) throw new Error("The log changed since you loaded it. Reload the page and try again; what you staged is kept.");
     if (!r.ok) throw new Error(await ghError(r, path));
     return (await r.json()).content.sha;
   },
@@ -61,7 +62,7 @@ async function ghError(r, what) {
 const store = LOCAL ? localStore : gh;
 
 // ---------------------------------------------------------------- state
-const S = { cands: {}, unplaced: {}, gapq: "", reactors: {}, decisions: [], sha: null, auto: [], runs: [], settings: {}, catalog: null, songs: {}, summary: {}, pub: [], tab: "queue",
+const S = { cands: {}, unplaced: {}, gapq: "", reactors: {}, decisions: [], sha: null, auto: [], runs: [], settings: {}, catalog: null, songs: {}, summary: {}, pub: [], tab: "queue", maint: [], fixes: [], fixSha: null, fxType: "all", stagedFixes: ls.get("stagedFixes", []),
   staged: ls.get("staged", []), edits: {}, reviewer: ls.get("reviewer", "owner"), qf: { band: "all", sort: "unsure" }, qlimit: 30, flash: null, pubq: "", scoreBy: "all" };
 const stagedIds = () => new Set(S.staged.map((d) => d.videoId));
 const decidedIds = () => new Set(S.decisions.map((d) => d.videoId));
@@ -69,12 +70,17 @@ const pending = () => { const d = decidedIds(); return Object.values(S.cands).fi
 
 async function load() {
   // The big files (the automatic log, the pile of heard reactions) are never downloaded: data/summary.json has their counts.
-  const [unplaced, cands, reactors, decisions, summary, runs, settings, hand, grown, catalog] = await Promise.all([
+  const [unplaced, cands, reactors, decisions, summary, runs, settings, hand, grown, catalog, maint, fixes] = await Promise.all([
     store.read("data/unplaced.json"), store.read("data/candidates.json"), store.read("data/reactors.json"), store.read("data/decisions.json", true),
     store.read("data/summary.json"), store.read("data/runs.json"), store.read("config/settings.json"),
     store.read("config/artists.json"), store.read("data/grown.json"),
     fetch("data/catalog.json", { cache: "no-store" }).then((r) => r.json()),
+    store.read("data/maintenance.json"), store.read("data/fixes.json", true),
   ]);
+  Object.assign(S, { maint: (maint.json || {}).proposals || [], fixes: fixes.json || [], fixSha: fixes.sha });
+  const answered = new Set(S.fixes.map((f) => f.id));
+  S.stagedFixes = S.stagedFixes.filter((f) => !answered.has(f.id) && S.maint.some((p) => p.id === f.id));
+  ls.set("stagedFixes", S.stagedFixes);
   Object.assign(S, { unplaced: unplaced.json || {}, cands: cands.json || {}, reactors: reactors.json || {}, decisions: decisions.json || [], sha: decisions.sha, summary: summary.json || {}, runs: runs.json || [], settings: settings.json || {}, catalog, pub: [] });
   // every song of every artist, hand-written (config/artists.json) and added automatically (data/grown.json)
   const g = grown.json || { artists: [], songs: {} };
@@ -216,6 +222,55 @@ function gapsView() {
     ${rows.length > 80 ? `<p class="note" style="margin-top:12px">Showing 80 of ${rows.length}.</p>` : ""}`;
 }
 
+// ---------------------------------------------------------------- maintenance
+/* Proposals from the maintenance agent (pipeline/maintain.py). It never changes the site: each answer
+   here is appended to data/fixes.json, and the build step carries out the ones marked apply. */
+const FIX = { merge_songs: "Merge song pages", rename_song: "Rename a song", unfile: "Take videos off a page", merge_artists: "Merge artists", set_genres: "Add genres" };
+const openFixes = () => { const done = new Set(S.fixes.map((f) => f.id)); return S.maint.filter((p) => !done.has(p.id)); };
+const songLink = (p, s) => `<a href="./#/song/${p.artistId}/${s.id}" target="_blank" style="text-decoration:underline">${esc(s.title)}</a>`;
+function fixBody(p) {
+  const n = (x) => `${x} video${x === 1 ? "" : "s"}`;
+  if (p.type === "merge_songs") return `<p>These ${p.songs.length} pages of <b>${esc(p.artist)}</b> look like one song:</p>
+    <ul class="why">${p.songs.map((s) => `<li><b class="${s.id === p.into ? "p" : "z"}">${s.id === p.into ? "keep" : "fold"}</b><span>${songLink(p, s)} · ${n(s.n)}${s.id !== p.into && s.n ? `, ${s.shared === s.n ? "all" : s.shared || 0} already on the page that stays` : ""}</span></li>`).join("")}</ul>
+    <label class="muted" style="font-size:.86rem;display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">Title of the merged page <input id="fx-title-${p.id}" value="${esc(p.title)}" style="height:34px;flex:1 1 220px;max-width:360px;border-radius:8px;border:1px solid var(--line);background:var(--ink);color:var(--text);padding:0 10px"></label>`;
+  if (p.type === "rename_song") return `<p><b>${esc(p.artist)}</b>: rename ${songLink(p, p.songs[0])} (${n(p.songs[0].n)}).</p>
+    <label class="muted" style="font-size:.86rem;display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">New title <input id="fx-title-${p.id}" value="${esc(p.title)}" style="height:34px;flex:1 1 220px;max-width:360px;border-radius:8px;border:1px solid var(--line);background:var(--ink);color:var(--text);padding:0 10px"></label>`;
+  if (p.type === "unfile") return `<p><b>${esc(p.artist)}</b>: ${n(p.videoIds.length)} on ${songLink(p, p.songs[0])} are named for ${songLink(p, p.songs[1])}, a different song whose title contains the shorter one. They stay on ${esc(p.songs[1].title)} and come off ${esc(p.songs[0].title)}.</p>
+    <ul class="why">${(p.examples || []).map((t) => `<li><b class="z">e.g.</b><span>${esc(t)}</span></li>`).join("")}</ul>`;
+  if (p.type === "merge_artists") return `<p>Fold the artist <a href="./#/artist/${p.from}" target="_blank" style="text-decoration:underline">${esc(p.fromName)}</a> (${n(p.counts.from)}) into <a href="./#/artist/${p.into}" target="_blank" style="text-decoration:underline">${esc(p.artist)}</a> (${n(p.counts.into)}). Songs with the same title become one page and the old name is remembered, so it is not created again.</p>`;
+  return `<p><b><a href="./#/artist/${p.artistId}" target="_blank" style="text-decoration:underline">${esc(p.artist)}</a></b> has no genre. Suggested: <b>${esc((p.genres || []).join(", "))}</b>. Known for ${(p.songs || []).map((s) => esc(s.title)).join(", ")}.</p>`;
+}
+function fixCard(p) {
+  const st = S.stagedFixes.find((f) => f.id === p.id);
+  if (st) return `<div class="done"><span><b style="color:var(--${st.action === "apply" ? "good" : "bad"})">${st.action === "apply" ? "Apply" : "Dismiss"}</b> · ${esc(FIX[p.type])} · ${esc(p.artist)}${st.fix.title ? " · " + esc(st.fix.title) : ""}</span><button class="btn sm" data-fixundo="${p.id}">Undo</button></div>`;
+  return `<article class="panel" style="margin-bottom:14px">
+    <div class="verdict" style="margin-bottom:10px"><span class="pill yes">${esc(FIX[p.type])}</span><span class="muted" style="font-size:.86rem">Claude is ${pct(p.confidence)} sure · proposed ${new Date(p.at).toLocaleDateString()}</span></div>
+    ${fixBody(p)}
+    <p class="muted" style="font-size:.88rem;margin-top:10px">${esc(p.why)}</p>
+    ${p.musicbrainz?.length ? `<p class="muted" style="font-size:.82rem;margin-top:6px">MusicBrainz lists: ${p.musicbrainz.map(esc).join(" · ")}</p>` : ""}
+    <div class="acts" style="margin-top:12px"><button class="btn sm yes" data-fix="apply|${p.id}">Apply</button><button class="btn sm no" data-fix="dismiss|${p.id}">Dismiss</button></div>
+  </article>`;
+}
+function maintView() {
+  const all = openFixes(), shown = all.filter((p) => S.fxType === "all" || p.type === S.fxType);
+  const types = Object.keys(FIX).filter((t) => all.some((p) => p.type === t));
+  const unstaged = shown.filter((p) => !S.stagedFixes.some((f) => f.id === p.id));
+  const last = [...S.runs].reverse().find((r) => r.mode === "maintain");
+  return `<p class="note">The maintenance agent looks through the catalog for one song under several names, misnamed songs, one artist under two names, and videos that landed on the wrong page. It checks each suspicion against the videos' own titles and the MusicBrainz music database, then proposes a fix here. Nothing changes until you apply a proposal and save; dismissed proposals do not come back. ${last ? `Last check: ${new Date(last.id).toLocaleString()}, ${last.maintain?.new ?? 0} new.` : "It has not run yet."}</p>
+    ${all.length ? `<div class="filters"><div class="seg"><button data-fxtype="all" class="${S.fxType === "all" ? "on" : ""}">All · ${all.length}</button>${types.map((t) => `<button data-fxtype="${t}" class="${S.fxType === t ? "on" : ""}">${FIX[t]} · ${all.filter((p) => p.type === t).length}</button>`).join("")}</div>
+      ${unstaged.length > 1 ? `<button class="btn sm" data-fixall>Stage all ${unstaged.length} shown as apply</button>` : ""}</div>` : ""}
+    ${shown.slice(0, 60).map(fixCard).join("") || `<div class="empty">No open proposals. The agent checks again on every daily run.</div>`}
+    ${shown.length > 60 ? `<p class="note" style="margin-top:12px">Showing 60 of ${shown.length}. Answer some and save to see the rest.</p>` : ""}`;
+}
+function stageFix(action, id) {
+  const p = S.maint.find((x) => x.id === id); if (!p) return;
+  const { musicbrainz, examples, ...fix } = p;
+  const box = document.getElementById("fx-title-" + id);
+  if (box && box.value.trim()) fix.title = box.value.trim();
+  S.stagedFixes = S.stagedFixes.filter((f) => f.id !== id).concat({ id, action, by: S.reviewer, at: new Date().toISOString().replace(/\.\d+Z$/, "Z"), fix });
+  ls.set("stagedFixes", S.stagedFixes);
+}
+
 // ---------------------------------------------------------------- runs, published, log
 function runsView() {
   const day = Date.now() - 864e5, used = S.runs.filter((r) => new Date(r.id) > day).reduce((n, r) => n + (r.units || 0), 0);
@@ -259,30 +314,39 @@ function logView() {
 }
 
 // ---------------------------------------------------------------- shell
-const TABS = [["queue", "Queue"], ["gaps", "Catalog gaps"], ["score", "Scorecard"], ["runs", "Pipeline runs"], ["published", "Published"], ["log", "Decision log"]];
+const TABS = [["queue", "Queue"], ["gaps", "Catalog gaps"], ["maint", "Maintenance"], ["score", "Scorecard"], ["runs", "Pipeline runs"], ["published", "Published"], ["log", "Decision log"]];
 function render() {
-  const views = { queue: queueView, gaps: gapsView, score: scoreView, runs: runsView, published: publishedView, log: logView };
+  const views = { queue: queueView, gaps: gapsView, maint: maintView, score: scoreView, runs: runsView, published: publishedView, log: logView };
   const last = S.runs[S.runs.length - 1];
   $app.innerHTML = `<div class="head" style="margin-bottom:0"><div><h2>Approval queue</h2><p>Nothing reaches the site until it is approved here. Last discovery run: ${last ? new Date(last.id).toLocaleString() : "never"}.</p></div>
       <label class="muted" style="font-size:.85rem;display:flex;gap:8px;align-items:center">Reviewing as <input id="reviewer" value="${esc(S.reviewer)}" style="height:34px;width:150px;border-radius:8px;border:1px solid var(--line);background:var(--panel);padding:0 10px"></label></div>
-    <div class="tabs" role="tablist">${TABS.map(([id, l]) => `<button role="tab" data-tab="${id}" class="${S.tab === id ? "on" : ""}" aria-selected="${S.tab === id}">${l}${id === "gaps" ? `<b style="color:var(--muted)">${Object.keys(S.unplaced).length}</b>` : ""}${id === "queue" ? `<b id="qcount">${pending().length - S.staged.filter((d) => d.action !== "remove").length}</b>` : ""}</button>`).join("")}</div>
+    <div class="tabs" role="tablist">${TABS.map(([id, l]) => `<button role="tab" data-tab="${id}" class="${S.tab === id ? "on" : ""}" aria-selected="${S.tab === id}">${l}${id === "gaps" ? `<b style="color:var(--muted)">${Object.keys(S.unplaced).length}</b>` : ""}${id === "maint" && openFixes().length ? `<b>${openFixes().length}</b>` : ""}${id === "queue" ? `<b id="qcount">${pending().length - S.staged.filter((d) => d.action !== "remove").length}</b>` : ""}</button>`).join("")}</div>
     ${S.flash ? `<div class="msg ${S.flash.ok ? "ok" : "err"}" role="status">${esc(S.flash.text)}</div>` : ""}
     <div id="tab">${views[S.tab]()}</div>`;
   stageBar();
 }
 function stageBar() {
   const a = S.staged.filter((d) => d.action === "approve").length, r = S.staged.filter((d) => d.action === "reject").length, x = S.staged.filter((d) => d.action === "remove").length;
-  document.getElementById("stage").hidden = !S.staged.length;
+  const fx = S.stagedFixes.length;
+  document.getElementById("stage").hidden = !S.staged.length && !fx;
   const qc = document.getElementById("qcount"); if (qc) qc.textContent = pending().length - S.staged.filter((d) => d.action !== "remove").length;
-  document.getElementById("stage-text").innerHTML = `<b>${S.staged.length} staged</b> <span class="muted">· ${a} approve · ${r} reject${x ? ` · ${x} remove` : ""}. Nothing is live until you save.</span>`;
+  document.getElementById("stage-text").innerHTML = `<b>${S.staged.length + fx} staged</b> <span class="muted">· ${a} approve · ${r} reject${x ? ` · ${x} remove` : ""}${fx ? ` · ${fx} maintenance` : ""}. Nothing is live until you save.</span>`;
 }
 async function save() {
   const btn = document.getElementById("stage-save");
   btn.disabled = true; btn.textContent = "Saving…";
   try {
-    const next = [...S.decisions, ...S.staged], n = S.staged.length;
-    S.sha = await store.write("data/decisions.json", next, S.sha, `Review: ${n} decision${n === 1 ? "" : "s"} by ${S.reviewer}`);
-    S.decisions = next; S.staged = []; ls.set("staged", []);
+    const n = S.staged.length + S.stagedFixes.length;
+    if (S.staged.length) {
+      const next = [...S.decisions, ...S.staged];
+      S.sha = await store.write("data/decisions.json", next, S.sha, `Review: ${S.staged.length} decision${S.staged.length === 1 ? "" : "s"} by ${S.reviewer}`);
+      S.decisions = next; S.staged = []; ls.set("staged", []);
+    }
+    if (S.stagedFixes.length) {
+      const next = [...S.fixes, ...S.stagedFixes];
+      S.fixSha = await store.write("data/fixes.json", next, S.fixSha, `Maintenance: ${S.stagedFixes.length} answer${S.stagedFixes.length === 1 ? "" : "s"} by ${S.reviewer}`);
+      S.fixes = next; S.stagedFixes = []; ls.set("stagedFixes", []);
+    }
     S.flash = { ok: true, text: LOCAL ? `Saved ${n} decision${n === 1 ? "" : "s"} and rebuilt the catalog. The site shows ${n === 1 ? "it" : "them"} now.` : `Saved ${n} decision${n === 1 ? "" : "s"}. The site rebuilds itself and shows ${n === 1 ? "it" : "them"} in about two minutes.` };
     if (LOCAL) await load();
   } catch (e) { S.flash = { ok: false, text: e.message }; }
@@ -291,12 +355,16 @@ async function save() {
 }
 
 document.addEventListener("click", async (e) => {
-  const t = e.target.closest("[data-tab],[data-qf],[data-decide],[data-undo],[data-song],[data-songs-open],[data-preview],[data-qmore],[data-score],[data-run],[data-remove],[data-gap],[data-place],#stage-save,#stage-clear");
+  const t = e.target.closest("[data-tab],[data-qf],[data-decide],[data-undo],[data-song],[data-songs-open],[data-preview],[data-qmore],[data-score],[data-run],[data-remove],[data-gap],[data-place],[data-fix],[data-fixundo],[data-fixall],[data-fxtype],#stage-save,#stage-clear");
   if (!t) return;
   const d = t.dataset;
   const redraw = (id) => { const el = document.getElementById("q-" + id); if (el && S.cands[id]) el.outerHTML = queueCard(S.cands[id]); stageBar(); };
   if (d.tab) { S.tab = d.tab; S.flash = null; render(); }
   else if (d.qf) { const [k, v] = d.qf.split("|"); S.qf[k] = v; S.qlimit = 30; render(); }
+  else if (d.fix) { const [action, id] = d.fix.split("|"); stageFix(action, id); render(); }
+  else if (d.fixundo) { S.stagedFixes = S.stagedFixes.filter((f) => f.id !== d.fixundo); ls.set("stagedFixes", S.stagedFixes); render(); }
+  else if ("fixall" in d) { for (const p of openFixes()) if ((S.fxType === "all" || p.type === S.fxType) && !S.stagedFixes.some((f) => f.id === p.id)) stageFix("apply", p.id); render(); }
+  else if (d.fxtype) { S.fxType = d.fxtype; render(); }
   else if (d.decide) { const [action, id] = d.decide.split("|"); decide(action, id); S.cands[id] ? redraw(id) : render(); }
   else if (d.undo) { S.staged = S.staged.filter((x) => x.videoId !== d.undo); ls.set("staged", S.staged); S.cands[d.undo] ? redraw(d.undo) : render(); }
   else if ("gap" in d) { S.gapq = d.gap; render(); }
@@ -309,7 +377,7 @@ document.addEventListener("click", async (e) => {
   else if (d.remove) { const v = S.pub.find((x) => x.id === d.remove); S.staged.push({ videoId: v.id, action: "remove", by: S.reviewer, at: new Date().toISOString().replace(/\.\d+Z$/, "Z"), title: v.t.slice(0, 90) }); ls.set("staged", S.staged); render(); }
   else if ("run" in d) { t.disabled = true; t.textContent = "Running…"; try { S.flash = { ok: true, text: await store.run() }; if (LOCAL) await load(); } catch (err) { S.flash = { ok: false, text: err.message }; } render(); }
   else if (t.id === "stage-save") save();
-  else if (t.id === "stage-clear") { S.staged = []; ls.set("staged", []); render(); }
+  else if (t.id === "stage-clear") { S.staged = []; S.stagedFixes = []; ls.set("staged", []); ls.set("stagedFixes", []); render(); }
 });
 document.addEventListener("change", (e) => { if (e.target.id === "reviewer") { S.reviewer = e.target.value.trim() || "owner"; ls.set("reviewer", S.reviewer); } });
 document.addEventListener("change", (e) => { if (e.target.id === "qf-artist") { S.qf.artist = e.target.value; S.qlimit = 30; render(); } });
