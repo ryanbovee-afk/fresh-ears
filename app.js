@@ -344,7 +344,39 @@ rotation = between 0.8 and 1.2, reshuffled every day</div>
     <p>The artist list grows by itself. An artist gets a page once five different reactors on the site have covered them, and a song once three have, so the catalog follows what reactors actually listen to.</p>
     <h2>Where the views go</h2>
     <p>Fresh Ears hosts no video. Everything plays in YouTube's own player, on the reactor's own upload, and every reactor page links to their channel so you can subscribe there.</p>
-    <p class="muted">Catalog last built ${new Date(DB.generatedAt).toLocaleString()}.</p></div>`;
+    <p class="muted">Catalog last built ${new Date(DB.generatedAt).toLocaleString()}. Video details come from YouTube. <a href="#/terms">Terms and privacy</a>.</p></div>`;
+}
+function terms() {
+  pager = null;
+  const out = (href, text) => `<a href="${href}" target="_blank" rel="noopener">${text}</a>`;
+  return `<div class="prose"><p class="eyebrow">Terms and privacy</p><h1 style="font-size:clamp(2.2rem,6vw,4rem)">The small print, in plain words</h1>
+    <p class="muted">Last updated January 1, 2027.</p>
+    <h2>Fresh Ears and YouTube</h2>
+    <p>Fresh Ears is a directory of music reaction videos that are on YouTube. It hosts no video. Every video plays in YouTube's own player, and the titles, pictures, view, like and subscriber counts shown here come from YouTube through the YouTube API Services.</p>
+    <p>By using Fresh Ears you agree to be bound by the ${out("https://www.youtube.com/t/terms", "YouTube Terms of Service")}. Fresh Ears is an independent project. It is not run, sponsored or endorsed by YouTube or Google.</p>
+    <h2>Terms of use</h2>
+    <ul>
+      <li>The videos belong to the people who made them. Fresh Ears only points to them, and the order it shows them in is its own opinion, explained under <a href="#/about">How ranking works</a>.</li>
+      <li>Videos are sorted onto artist and song pages by software, and some will be in the wrong place. Counts are refreshed from YouTube at least every 30 days, so they can lag behind what YouTube shows.</li>
+      <li>The site is a proof of concept, offered as it is, with no promise that it stays online or free of mistakes.</li>
+    </ul>
+    <h2>What Fresh Ears knows about you</h2>
+    <p>Nothing that identifies you. There are no accounts, no advertising and no analytics, and Fresh Ears sets no cookies.</p>
+    <ul>
+      <li><b>Kept in your browser only:</b> the reactors you follow, and which reactors you have watched here and when, so the site can suggest ones you have not seen. This never leaves your device. Clearing this site's data in your browser removes it.</li>
+      <li><b>Kept by Fresh Ears about YouTube videos:</b> public details of each listed video and channel, such as title, picture, length, publish date and counts. They are refreshed at least every 30 days, and a video that is deleted or made private on YouTube is taken off the site at its next check.</li>
+    </ul>
+    <h2>Other services your browser talks to</h2>
+    <ul>
+      <li><b>YouTube and Google.</b> Video pictures and channel pictures load from Google's servers, and playing a video loads YouTube's player, which may set cookies and collect data about what you watch. Google's handling of that is described in the ${out("https://www.google.com/policies/privacy", "Google Privacy Policy")}. If you are signed in to Google, you can review and remove what apps can reach on your ${out("https://security.google.com/settings/security/permissions", "Google security settings")} page. Fresh Ears never asks for access to your Google or YouTube account.</li>
+      <li><b>Google Fonts.</b> The typefaces load from Google.</li>
+      <li><b>GitHub Pages.</b> The site's files are served by GitHub, which records visitors' IP addresses in its logs, as described in the ${out("https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement", "GitHub Privacy Statement")}.</li>
+    </ul>
+    <h2>How videos are sorted</h2>
+    <p>To decide whether a video is a reaction and which song it is about, its public title, description and tags are checked by a rules program and by an AI model (Claude, made by Anthropic). Nothing about visitors is sent anywhere.</p>
+    <h2>For reactors and artists</h2>
+    <p>If your video is listed and you want it removed or moved, or something here is wrong, ${out("https://github.com/ryanbovee-afk/fresh-ears/issues", "open an issue on the project's GitHub page")} and it will be dealt with. Deleting a video or making it private on YouTube also removes it here.</p>
+  </div>`;
 }
 const notFound = () => { pager = null; return `<div class="empty">That page does not exist, or the video was removed.<br><br><a class="btn" href="#/">Back to the start</a></div>`; };
 
@@ -360,6 +392,7 @@ const routes = [
   [/^watch\/(?:([\w-]+)\/)?([\w-]+)$/, watch, "", (a, id) => IDX.video[id] ? ["a:" + IDX.video[id].a, "r:" + IDX.video[id].c] : a ? ["a:" + a] : []],
   [/^following$/, followingView, "following", mine],
   [/^about$/, about, "", () => []],
+  [/^terms$/, terms, "", () => []],
 ];
 const loading = {};            // key -> promise of that file being loaded
 const exists = (key) => key[1] !== ":" || (key[0] === "a" ? IDX.artist : DB.reactors)[key.slice(2)];

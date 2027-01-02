@@ -186,6 +186,7 @@ a.chip:hover { border-color: var(--lilac); }
 .prose { max-width: 68ch; display: flex; flex-direction: column; gap: 16px; }
 .prose h2 { margin-top: 20px; }
 .prose p, .prose li { color: #d9d1ee; }
+.prose ul { padding-left: 1.25em; display: flex; flex-direction: column; gap: 10px; }
 .prose a { color: var(--lilac); text-decoration: underline; text-underline-offset: 3px; }
 .formula { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 16px; overflow-x: auto; font-family: ui-monospace, Consolas, monospace; font-size: .9rem; white-space: pre; }
 table { border-collapse: collapse; width: 100%; }
