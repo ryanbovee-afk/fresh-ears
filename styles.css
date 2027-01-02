@@ -77,6 +77,8 @@ section { margin-top: 56px; }
 .btn.on { background: var(--text); color: var(--ink); border-color: var(--text); }
 .chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 99px; background: var(--panel-2); border: 1px solid var(--line); font-size: .8rem; font-weight: 600; white-space: nowrap; }
 a.chip:hover { border-color: var(--lilac); }
+.chip.who-by { background: transparent; border-color: var(--lilac); color: var(--lilac); }   /* the artist, beside the song chips */
+a.chip.who-by:hover { background: var(--panel-2); }
 
 /* like meter: four bars, lit by how much viewers liked the video (lv-1 to lv-4). The tier tag beside it is a
    dot and a name with no scale, so a big channel never looks like a low score. */

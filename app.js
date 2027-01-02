@@ -95,7 +95,8 @@ function likedAvg(r) {
   return bars(r.lr, `${pct}% liked on average`, `${pct}% of viewers liked this reactor's videos here, on average.`);
 }
 const avatar = (r) => `<img class="avatar" src="${esc(r.img)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.removeAttribute('src')">`;
-const songChip = (v) => v.s.map((id) => { const t = IDX.title[v.a + "/" + id]; return t ? `<a class="chip" href="#/song/${v.a}/${id}">${esc(t)}</a>` : ""; }).join("");
+const artistChip = (v) => { const a = IDX.artist[v.a]; return a ? `<a class="chip who-by" href="#/artist/${v.a}">${esc(a.name)}</a>` : ""; };
+const songChip = (v) => artistChip(v) + v.s.map((id) => { const t = IDX.title[v.a + "/" + id]; return t ? `<a class="chip" href="#/song/${v.a}/${id}">${esc(t)}</a>` : ""; }).join("");
 
 function card(v, opts = {}) {
   const r = DB.reactors[v.c];
