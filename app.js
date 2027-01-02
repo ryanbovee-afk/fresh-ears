@@ -148,7 +148,9 @@ function home() {
   const artistList = DB.artists;  // most reacted first
   const lead = DB.topSongs[0];
   const fresh = rank(all.filter((v) => tierOf(DB.reactors[v.c]).id === "rising" && !watched[v.c]));
-  const pick = fresh[0] || rank(all)[0];
+  const week = all.filter((v) => DB.pickSince && v.p.slice(0, 10) >= DB.pickSince);   // the featured spot is for this week's reactions
+  const pool = week.length ? week : all;
+  const pick = rank(pool.filter((v) => tierOf(DB.reactors[v.c]).id === "rising" && !watched[v.c]))[0] || rank(pool)[0];
   const pr = DB.reactors[pick.c];
   const small = Object.values(DB.reactors).filter((r) => r.subs != null && r.subs < 1e5).length;
   const rising = [...new Set(fresh.map((v) => v.c))].slice(0, 14);
@@ -168,7 +170,7 @@ function home() {
         ${bigThumb(pick.id)}<span class="play"></span><span class="dur">${clock(pick.d)}</span></a>
       <div class="row"><a href="#/reactor/${pick.c}">${avatar(pr)}</a><div><h3><a href="#/reactor/${pick.c}">${esc(pr.t)}</a></h3>${meter(pr)}</div></div>
       <div class="meta" style="display:flex;gap:8px;flex-wrap:wrap">${songChip(pick)}</div>
-      <p class="why">Picked because its viewers liked it at a rate of ${(100 * pick.l / Math.max(pick.v, 1)).toFixed(1)}%, from a channel most people have never seen. A new pick takes this spot every day.</p>
+      <p class="why">Picked from this week's reactions because its viewers liked it at a rate of ${(100 * pick.l / Math.max(pick.v, 1)).toFixed(1)}%, from a channel most people have never seen. A new pick takes this spot every day.</p>
     </div>
   </div>
   <div class="stats">
@@ -200,7 +202,7 @@ function discover() {
   let vids = byTier(DISC, f.tier);
   if (f.fresh) vids = vids.filter((v) => !watched[v.c]);
   return `<div class="head"><div><p class="eyebrow">Discover</p><h2 style="font-size:clamp(2rem,6vw,3.4rem)">The fair shot feed</h2>
-      <p>Smaller channels are boosted, no single reactor or artist can fill the page, and the order rotates daily. Every reactor here has uploaded in the last month.</p></div></div>
+      <p>Smaller channels are boosted, no single reactor or artist can fill the page, and the order rotates daily. Every reaction here was published in the last month.</p></div></div>
     <div class="filters">
       ${seg("tier", TIER_OPTS, f.tier)} ${seg("sort", SORT_OPTS, f.sort)}
       <label class="toggle"><input type="checkbox" id="f-fresh" ${f.fresh ? "checked" : ""}> Only reactors new to me</label>
@@ -345,7 +347,7 @@ punch  = reach / (reach + 1), where reach = views / subscribers
 rotation = between 0.8 and 1.2, reshuffled every day</div>
     <div class="tablewrap"><table><thead><tr><th>Size</th><th>Subscribers</th><th>Boost</th><th>Reactors here</th></tr></thead><tbody>
       ${TIERS.map((t) => `<tr><td><span class="meter t-${t.id}"><i><b></b><b></b><b></b><b></b></i>${t.label}</span></td><td>${t.range}</td><td>× ${t.boost}</td><td>${Object.values(DB.reactors).filter((r) => tierOf(r) === t).length}</td></tr>`).join("")}</tbody></table></div>
-    <p>The feed is for finding someone you can keep watching, so it only shows channels that have uploaded a video in the last month. Reactors who have gone quiet keep their own pages, and their reactions stay on every song page.</p>
+    <p>The feed is for what reactors are making now, so it only shows reactions published in the last month. Older ones are all still there on each song's page, and reactors who have gone quiet keep their own pages.</p>
     <p>Two more rules keep the page from collapsing back into a popularity list. A reactor's second video counts for about half of their first, so one channel cannot fill a page. And on a watch page, the next suggestions put reactors you have not watched ahead of ones you have.</p>
     <p>Raw view order is still one tap away under Most viewed, so you can see the difference for yourself.</p>
     <h2>How videos get here</h2>
