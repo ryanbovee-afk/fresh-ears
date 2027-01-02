@@ -1,6 +1,6 @@
 /* Fresh Ears. One committed dark world: a late-night listening room.
    Layout idea: poster-weight display type over quiet panels; the only loud colour
-   on a card is the size meter, and it is loudest for the smallest channels. */
+   on a card is the like meter: four bars for how much viewers liked the video. */
 :root {
   color-scheme: dark;
   --ink: #120d1f;        /* page */
@@ -78,16 +78,22 @@ section { margin-top: 56px; }
 .chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 99px; background: var(--panel-2); border: 1px solid var(--line); font-size: .8rem; font-weight: 600; white-space: nowrap; }
 a.chip:hover { border-color: var(--lilac); }
 
-/* size meter: four bars, most lit for the smallest channels */
-.meter { display: inline-flex; align-items: center; gap: 7px; font-size: .8rem; font-weight: 700; white-space: nowrap; }
+/* like meter: four bars, lit by how much viewers liked the video (lv-1 to lv-4). The tier tag beside it is a
+   dot and a name with no scale, so a big channel never looks like a low score. */
+.meter { display: inline-flex; align-items: center; gap: 6px; font-size: .8rem; font-weight: 600; white-space: nowrap; }
+.tier { display: inline-flex; align-items: center; gap: 6px; font-size: .8rem; font-weight: 700; white-space: nowrap; }
+.tier::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
+.meter.lv-1 b:nth-child(1), .meter.lv-2 b:nth-child(-n+2), .meter.lv-3 b:nth-child(-n+3), .meter.lv-4 b { background: var(--volt); }
+.mini .mline { display: flex; gap: 4px 10px; flex-wrap: wrap; align-items: center; }
+.mini .mline span { display: inline-flex; }
 .meter i { display: inline-flex; align-items: flex-end; gap: 2px; height: 14px; }
 .meter b { width: 3px; border-radius: 1px; background: var(--line); }
 .meter b:nth-child(1) { height: 5px; } .meter b:nth-child(2) { height: 8px; }
 .meter b:nth-child(3) { height: 11px; } .meter b:nth-child(4) { height: 14px; }
-.t-rising { color: var(--volt); } .t-rising b { background: var(--volt); }
-.t-emerging { color: var(--lilac); } .t-emerging b:nth-child(-n+3) { background: var(--lilac); }
-.t-established { color: var(--muted); } .t-established b:nth-child(-n+2) { background: var(--muted); }
-.t-headliner { color: #7d7399; } .t-headliner b:nth-child(1) { background: #7d7399; }
+.t-rising { color: var(--volt); } .t-rising::before { background: var(--volt); }
+.t-emerging { color: var(--lilac); } .t-emerging::before { background: var(--lilac); }
+.t-established { color: var(--muted); } .t-established::before { background: var(--muted); }
+.t-headliner { color: #7d7399; } .t-headliner::before { background: #7d7399; }
 
 /* ---------- video cards ---------- */
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 22px 18px; }

@@ -71,10 +71,28 @@ function rank(videos, sort = "fair") {
 }
 
 // ---------------------------------------------------------------- components
+/* Two separate marks. The tier tag says how big the channel is: a coloured dot and a name, with no scale, because
+   size is not a grade. The four bars say how much viewers liked a video: its like rate, the same number that
+   leads the ranking. Three bars is the middle of the site; four is the 8% the ranking calls full marks. */
 function meter(r, withSubs = true) {
   const t = tierOf(r);
   const subs = r.subs == null ? "subscribers hidden" : compact(r.subs) + " subscribers";
-  return `<span class="meter t-${t.id}" title="${t.label}: ${t.range}"><i><b></b><b></b><b></b><b></b></i>${t.label}${withSubs ? ` <span class="muted" style="font-weight:500">· ${subs}</span>` : ""}</span>`;
+  return `<span class="tier t-${t.id}" title="${t.label}: ${t.range}">${t.label}${withSubs ? ` <span class="muted" style="font-weight:500">· ${subs}</span>` : ""}</span>`;
+}
+const BAR_STEPS = [0.03, 0.05, 0.08];                       // like rate needed for the 2nd, 3rd and 4th bar
+const likeRate = (v) => (v.l + 5) / (v.v + 100);             // smoothed, as in fairShot
+function bars(rate, text, title) {
+  const n = 1 + BAR_STEPS.filter((s) => rate >= s).length;
+  return `<span class="meter lv-${n}" title="${title} ${n} of 4 bars." role="img" aria-label="${title} ${n} of 4 bars."><i><b></b><b></b><b></b><b></b></i>${text}</span>`;
+}
+function liked(v) {
+  const pct = (100 * v.l / Math.max(v.v, 1)).toFixed(1);
+  return bars(likeRate(v), `${pct}% liked`, `${pct}% of viewers liked this video.`);
+}
+function likedAvg(r) {
+  if (r.lr == null) return "";
+  const pct = (100 * r.lr).toFixed(1);
+  return bars(r.lr, `${pct}% liked on average`, `${pct}% of viewers liked this reactor's videos here, on average.`);
 }
 const avatar = (r) => `<img class="avatar" src="${esc(r.img)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.removeAttribute('src')">`;
 const songChip = (v) => v.s.map((id) => { const t = IDX.title[v.a + "/" + id]; return t ? `<a class="chip" href="#/song/${v.a}/${id}">${esc(t)}</a>` : ""; }).join("");
@@ -92,7 +110,7 @@ function card(v, opts = {}) {
         <a class="name" href="#/reactor/${v.c}">${esc(r.t)}</a>
         ${meter(r)}
         <a class="title" href="#/watch/${v.a}/${v.id}">${esc(v.t)}</a>
-        <div class="meta">${opts.noSong ? "" : songChip(v)}<span>${compact(v.v)} views · ${ago(v.p)}</span></div>
+        <div class="meta">${opts.noSong ? "" : songChip(v)}${liked(v)}<span>${compact(v.v)} views · ${ago(v.p)}</span></div>
       </div>
     </div>
   </article>`;
@@ -101,11 +119,11 @@ function mini(v) {
   const r = DB.reactors[v.c];
   return `<a class="mini" href="#/watch/${v.a}/${v.id}">
     <span class="thumb"><img src="${thumb(v.id)}" alt="" loading="lazy" width="320" height="180"><span class="dur">${clock(v.d)}</span></span>
-    <span class="txt"><strong>${esc(r.t)}</strong>${meter(r, false)}<span>${esc(v.t)}</span></span></a>`;
+    <span class="txt"><strong>${esc(r.t)}</strong><span class="mline">${liked(v)}${meter(r, false)}</span><span>${esc(v.t)}</span></span></a>`;
 }
 function reactorCard(id) {
   const r = DB.reactors[id], n = r.k;
-  return `<a class="rcard" href="#/reactor/${id}">${avatar(r)}<h3>${esc(r.t)}</h3>${meter(r, false)}
+  return `<a class="rcard" href="#/reactor/${id}">${avatar(r)}<h3>${esc(r.t)}</h3>${meter(r, false)}${likedAvg(r)}
     <span>${r.subs == null ? "Subscribers hidden" : compact(r.subs) + " subscribers"} · ${plural(n, "reaction")} here</span></a>`;
 }
 function followBtn(id) {
@@ -169,7 +187,7 @@ function home() {
       <a class="thumb" href="#/watch/${pick.a}/${pick.id}" aria-label="Watch ${esc(pr.t)}">
         ${bigThumb(pick.id)}<span class="play"></span><span class="dur">${clock(pick.d)}</span></a>
       <div class="row"><a href="#/reactor/${pick.c}">${avatar(pr)}</a><div><h3><a href="#/reactor/${pick.c}">${esc(pr.t)}</a></h3>${meter(pr)}</div></div>
-      <div class="meta" style="display:flex;gap:8px;flex-wrap:wrap">${songChip(pick)}</div>
+      <div class="meta" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">${songChip(pick)}${liked(pick)}</div>
       <p class="why">Picked from this week's reactions because its viewers liked it at a rate of ${(100 * pick.l / Math.max(pick.v, 1)).toFixed(1)}%, from a channel most people have never seen. A new pick takes this spot every day.</p>
     </div>
   </div>
@@ -268,7 +286,7 @@ function reactorsView() {
   ids.sort(f.sort === "small" ? (a, b) => subs(a) - subs(b) : f.sort === "most" ? (a, b) => DB.reactors[b].k - DB.reactors[a].k : (a, b) => DB.reactors[a].t.localeCompare(DB.reactors[b].t));
   pager = null;
   const shown = ids.slice(0, f.limit || 60);
-  return `<div class="head"><div><p class="eyebrow">Reactors</p><h2 style="font-size:clamp(2rem,6vw,3.4rem)">${plural(Object.keys(DB.reactors).length, "reactor")}</h2><p>Sorted smallest first unless you change it. The size meter is fullest for the smallest channels.</p></div></div>
+  return `<div class="head"><div><p class="eyebrow">Reactors</p><h2 style="font-size:clamp(2rem,6vw,3.4rem)">${plural(Object.keys(DB.reactors).length, "reactor")}</h2><p>Sorted smallest first unless you change it. The bars show how much viewers liked each reactor's videos here.</p></div></div>
     <div class="filters"><input type="search" id="f-rq" placeholder="Filter by name" value="${esc(f.q)}" aria-label="Filter reactors by name">
       ${seg("tier", TIER_OPTS, f.tier)} ${seg("sort", [["small", "Smallest first"], ["most", "Most reactions"], ["az", "A to Z"]], f.sort)}</div>
     ${shown.length ? `<div class="rgrid">${shown.map(reactorCard).join("")}</div>` : `<div class="empty">No reactors match.</div>`}
@@ -283,7 +301,7 @@ function reactor(id) {
     .sort((a, b) => hash01(a + dayKey()) - hash01(b + dayKey())).slice(0, 12);   // a different dozen every day
   const out = `<nav class="crumbs"><a href="#/reactors">Reactors</a><span>/</span><span>${esc(r.t)}</span></nav>
     <div class="pagehead">${avatar(r)}<div class="info"><h1>${esc(r.t)}</h1>
-      <div class="row">${meter(r)}${r.cc ? `<span class="chip">${esc(r.cc)}</span>` : ""}<span class="muted">${plural(vids.length, "reaction")} here · ${compact(r.n)} videos on YouTube</span></div>
+      <div class="row">${meter(r)}${likedAvg(r)}${r.cc ? `<span class="chip">${esc(r.cc)}</span>` : ""}<span class="muted">${plural(vids.length, "reaction")} here · ${compact(r.n)} videos on YouTube</span></div>
       ${IDX.about[id] ? `<p class="muted" style="max-width:70ch">${esc(IDX.about[id])}</p>` : ""}
       <div class="row">${followBtn(id)}<a class="btn sm" href="https://www.youtube.com/channel/${id}" target="_blank" rel="noopener">Subscribe on YouTube</a></div></div></div>
     <section><div class="head"><h2>Reactions</h2></div>${grid(vids, { noSeen: true })}</section>
@@ -311,7 +329,7 @@ function watch(aid, id) {
       <div class="player"><iframe src="https://www.youtube-nocookie.com/embed/${v.id}?autoplay=1&rel=0&playsinline=1" title="${esc(v.t)}" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>
       <div class="under">
         <h1>${esc(v.t)}</h1>
-        <div class="row" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">${songChip(v)}<span class="muted" style="font-size:.88rem">${compact(v.v)} views · ${compact(v.l)} likes · ${ago(v.p)}</span>
+        <div class="row" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">${songChip(v)}${liked(v)}<span class="muted" style="font-size:.88rem">${compact(v.v)} views · ${compact(v.l)} likes · ${ago(v.p)}</span>
           <a class="muted" style="font-size:.88rem;text-decoration:underline" href="https://www.youtube.com/watch?v=${v.id}" target="_blank" rel="noopener">Watch on YouTube</a></div>
         <div class="reactorbar"><a href="#/reactor/${v.c}">${avatar(r)}</a><div class="grow"><h3><a href="#/reactor/${v.c}">${esc(r.t)}</a></h3>${meter(r)}</div>
           ${followBtn(v.c)}<a class="btn sm" href="#/reactor/${v.c}">${plural(r.k, "reaction")}</a></div>
@@ -346,7 +364,12 @@ love   = like rate, smoothed: (likes + 5) / (views + 100), where 8% counts as fu
 punch  = reach / (reach + 1), where reach = views / subscribers
 rotation = between 0.8 and 1.2, reshuffled every day</div>
     <div class="tablewrap"><table><thead><tr><th>Size</th><th>Subscribers</th><th>Boost</th><th>Reactors here</th></tr></thead><tbody>
-      ${TIERS.map((t) => `<tr><td><span class="meter t-${t.id}"><i><b></b><b></b><b></b><b></b></i>${t.label}</span></td><td>${t.range}</td><td>× ${t.boost}</td><td>${Object.values(DB.reactors).filter((r) => tierOf(r) === t).length}</td></tr>`).join("")}</tbody></table></div>
+      ${TIERS.map((t) => `<tr><td><span class="tier t-${t.id}">${t.label}</span></td><td>${t.range}</td><td>× ${t.boost}</td><td>${Object.values(DB.reactors).filter((r) => tierOf(r) === t).length}</td></tr>`).join("")}</tbody></table></div>
+    <h2>The bars</h2>
+    <p>The four bars beside a video show how much its viewers liked it: likes as a share of views, which is the love part of the score. They say nothing about the size of the channel. A headliner and a channel with 300 subscribers earn their bars the same way.</p>
+    <div class="tablewrap"><table><thead><tr><th>Bars</th><th>Viewers who liked it</th></tr></thead><tbody>
+      ${[["under 3%", 0], ["3% to 5%", 0.03], ["5% to 8%", 0.05], ["8% or more", 0.08]].map(([range, rate]) => `<tr><td>${bars(rate, "", range + ".")}</td><td>${range}</td></tr>`).join("")}</tbody></table></div>
+    <p>On a reactor's card the bars are the average across their reactions on this site.</p>
     <p>The feed is for what reactors are making now, so it only shows reactions published in the last month. Older ones are all still there on each song's page, and reactors who have gone quiet keep their own pages.</p>
     <p>Two more rules keep the page from collapsing back into a popularity list. A reactor's second video counts for about half of their first, so one channel cannot fill a page. And on a watch page, the next suggestions put reactors you have not watched ahead of ones you have.</p>
     <p>Raw view order is still one tap away under Most viewed, so you can see the difference for yourself.</p>
