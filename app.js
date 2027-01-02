@@ -44,6 +44,10 @@ const TIERS = [
   { id: "headliner", label: "Headliner", max: Infinity, boost: 0.6, range: "over 1M", color: "#7d7399" },
 ];
 const tierOf = (r) => r.subs == null ? TIERS[1] : TIERS.find((t) => r.subs < t.max);
+/* Lists that introduce reactors only show channels still uploading: the build sets activeSince (a date) and
+   each reactor's last upload, u. A reactor's own page and the song pages keep everyone. */
+const isActive = (id) => !DB.activeSince || (DB.reactors[id].u || "") >= DB.activeSince;
+const activeFirst = (ids) => { const on = ids.filter(isActive); return on.length ? on : ids; };
 const dayKey = () => new Date().toISOString().slice(0, 10);
 function hash01(str) { let h = 2166136261; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return ((h >>> 0) % 10000) / 10000; }
 
@@ -178,7 +182,7 @@ function home() {
     <div class="songs">${artistList.slice(0, 12).map(artistTile).join("")}</div></section>
   <section><div class="head"><div><h2>Most reacted songs</h2><p>The songs reactors keep coming back to.</p></div></div>
     <div class="songs">${DB.topSongs.slice(0, 12).map((s) => songTile(IDX.artist[s.a], s, true)).join("")}</div></section>
-  <section><div class="head"><div><h2>Rising reactors</h2><p>Channels under 10K subscribers that you have not watched here yet.</p></div><a class="btn sm" href="#/reactors">All reactors</a></div>
+  <section><div class="head"><div><h2>Rising reactors</h2><p>Channels under 10K subscribers, still uploading, that you have not watched here yet.</p></div><a class="btn sm" href="#/reactors">All reactors</a></div>
     <div class="rail" tabindex="0" aria-label="Rising reactors">${rising.map(reactorCard).join("")}</div></section>
   <section><div class="head"><div><h2>The fair shot feed</h2><p>Ranked by how viewers responded relative to channel size, not by raw views. <a href="#/about" style="color:var(--lilac);text-decoration:underline">How it works</a></p></div><a class="btn sm" href="#/discover">Open the full feed</a></div>
     <div class="grid">${feed.map((v) => card(v)).join("")}</div></section>`;
@@ -196,7 +200,7 @@ function discover() {
   let vids = byTier(DISC, f.tier);
   if (f.fresh) vids = vids.filter((v) => !watched[v.c]);
   return `<div class="head"><div><p class="eyebrow">Discover</p><h2 style="font-size:clamp(2rem,6vw,3.4rem)">The fair shot feed</h2>
-      <p>Smaller channels are boosted, no single reactor or artist can fill the page, and the order rotates daily.</p></div></div>
+      <p>Smaller channels are boosted, no single reactor or artist can fill the page, and the order rotates daily. Every reactor here has uploaded in the last month.</p></div></div>
     <div class="filters">
       ${seg("tier", TIER_OPTS, f.tier)} ${seg("sort", SORT_OPTS, f.sort)}
       <label class="toggle"><input type="checkbox" id="f-fresh" ${f.fresh ? "checked" : ""}> Only reactors new to me</label>
@@ -220,7 +224,7 @@ function artist(id) {
   const a = IDX.full[id];
   if (!a) return notFound();
   const vids = IDX.byArtist[id] || [];
-  const reactors = [...new Set(rank(vids).map((v) => v.c))].slice(0, 14);
+  const reactors = activeFirst([...new Set(rank(vids).map((v) => v.c))]).slice(0, 14);
   const songs = a.songs.filter((s) => !s.bucket);          // most reacted first
   const more = a.songs.filter((s) => s.bucket);            // the catch-all pages: other songs, and albums and full sets
   pager = null;
@@ -232,7 +236,7 @@ function artist(id) {
         ${a.channelId ? `<a class="btn sm" href="https://www.youtube.com/channel/${a.channelId}" target="_blank" rel="noopener">Official channel on YouTube</a>` : ""}</div></div></div>
     ${songs.length ? `<section><div class="head"><h2>Songs</h2></div><div class="songs">${songs.map((s) => songTile(a, s)).join("")}</div></section>` : ""}
     ${more.length ? `<section><div class="head"><div><h2>Beyond the song pages</h2><p>Reactions to songs that do not have a page of their own yet, and to whole albums and concerts.</p></div></div><div class="songs">${more.map((s) => songTile(a, s)).join("")}</div></section>` : ""}
-    <section><div class="head"><div><h2>Reactors to meet</h2><p>In fair shot order, smaller channels first.</p></div></div><div class="rail" tabindex="0">${reactors.map(reactorCard).join("")}</div></section>
+    <section><div class="head"><div><h2>Reactors to meet</h2><p>In fair shot order, smaller channels first. Channels that are still uploading.</p></div></div><div class="rail" tabindex="0">${reactors.map(reactorCard).join("")}</div></section>
     <section><div class="head"><div><h2>Size of the reactors covering ${esc(a.name)}</h2></div></div>${tierBar(vids)}</section>`;
 }
 
@@ -273,7 +277,7 @@ function reactor(id) {
   const r = DB.reactors[id];
   if (!r) return notFound();
   const vids = rank(IDX.byReactor[id] || [], "new"), t = tierOf(r);
-  const peers = Object.keys(DB.reactors).filter((x) => x !== id && tierOf(DB.reactors[x]) === t)
+  const peers = activeFirst(Object.keys(DB.reactors).filter((x) => x !== id && tierOf(DB.reactors[x]) === t))
     .sort((a, b) => hash01(a + dayKey()) - hash01(b + dayKey())).slice(0, 12);   // a different dozen every day
   const out = `<nav class="crumbs"><a href="#/reactors">Reactors</a><span>/</span><span>${esc(r.t)}</span></nav>
     <div class="pagehead">${avatar(r)}<div class="info"><h1>${esc(r.t)}</h1>
@@ -341,6 +345,7 @@ punch  = reach / (reach + 1), where reach = views / subscribers
 rotation = between 0.8 and 1.2, reshuffled every day</div>
     <div class="tablewrap"><table><thead><tr><th>Size</th><th>Subscribers</th><th>Boost</th><th>Reactors here</th></tr></thead><tbody>
       ${TIERS.map((t) => `<tr><td><span class="meter t-${t.id}"><i><b></b><b></b><b></b><b></b></i>${t.label}</span></td><td>${t.range}</td><td>× ${t.boost}</td><td>${Object.values(DB.reactors).filter((r) => tierOf(r) === t).length}</td></tr>`).join("")}</tbody></table></div>
+    <p>The feed is for finding someone you can keep watching, so it only shows channels that have uploaded a video in the last month. Reactors who have gone quiet keep their own pages, and their reactions stay on every song page.</p>
     <p>Two more rules keep the page from collapsing back into a popularity list. A reactor's second video counts for about half of their first, so one channel cannot fill a page. And on a watch page, the next suggestions put reactors you have not watched ahead of ones you have.</p>
     <p>Raw view order is still one tap away under Most viewed, so you can see the difference for yourself.</p>
     <h2>How videos get here</h2>
