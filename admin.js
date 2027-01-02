@@ -78,8 +78,7 @@ async function load() {
     store.read("data/maintenance.json"), store.read("data/fixes.json", true),
   ]);
   Object.assign(S, { maint: (maint.json || {}).proposals || [], fixes: fixes.json || [], fixSha: fixes.sha });
-  const answered = new Set(S.fixes.map((f) => f.id));
-  S.stagedFixes = S.stagedFixes.filter((f) => !answered.has(f.id) && S.maint.some((p) => p.id === f.id));
+  S.stagedFixes = S.stagedFixes.filter((f) => openFixes().some((p) => p.id === f.id));
   ls.set("stagedFixes", S.stagedFixes);
   Object.assign(S, { unplaced: unplaced.json || {}, cands: cands.json || {}, reactors: reactors.json || {}, decisions: decisions.json || [], sha: decisions.sha, summary: summary.json || {}, runs: runs.json || [], settings: settings.json || {}, catalog, pub: [] });
   // every song of every artist, hand-written (config/artists.json) and added automatically (data/grown.json)
@@ -226,7 +225,9 @@ function gapsView() {
 /* Proposals from the maintenance agent (pipeline/maintain.py). It never changes the site: each answer
    here is appended to data/fixes.json, and the build step carries out the ones marked apply. */
 const FIX = { merge_songs: "Merge song pages", rename_song: "Rename a song", unfile: "Take videos off a page", merge_artists: "Merge artists", set_genres: "Add genres" };
-const openFixes = () => { const done = new Set(S.fixes.map((f) => f.id)); return S.maint.filter((p) => !done.has(p.id)); };
+/* Open = not answered since it was proposed. A proposal sent back with a note can return under the same id, newer. */
+const openFixes = () => { const last = {}; for (const f of S.fixes) last[f.id] = f.at; return S.maint.filter((p) => !(last[p.id] >= p.at)); };
+const NOTED = ["merge_songs", "rename_song", "unfile"];
 const songLink = (p, s) => `<a href="./#/song/${p.artistId}/${s.id}" target="_blank" style="text-decoration:underline">${esc(s.title)}</a>`;
 function fixBody(p) {
   const n = (x) => `${x} video${x === 1 ? "" : "s"}`;
@@ -235,20 +236,21 @@ function fixBody(p) {
     <label class="muted" style="font-size:.86rem;display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">Title of the merged page <input id="fx-title-${p.id}" value="${esc(p.title)}" style="height:34px;flex:1 1 220px;max-width:360px;border-radius:8px;border:1px solid var(--line);background:var(--ink);color:var(--text);padding:0 10px"></label>`;
   if (p.type === "rename_song") return `<p><b>${esc(p.artist)}</b>: rename ${songLink(p, p.songs[0])} (${n(p.songs[0].n)}).</p>
     <label class="muted" style="font-size:.86rem;display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">New title <input id="fx-title-${p.id}" value="${esc(p.title)}" style="height:34px;flex:1 1 220px;max-width:360px;border-radius:8px;border:1px solid var(--line);background:var(--ink);color:var(--text);padding:0 10px"></label>`;
-  if (p.type === "unfile") return `<p><b>${esc(p.artist)}</b>: ${n(p.videoIds.length)} on ${songLink(p, p.songs[0])} are named for ${songLink(p, p.songs[1])}, a different song whose title contains the shorter one. They stay on ${esc(p.songs[1].title)} and come off ${esc(p.songs[0].title)}.</p>
+  if (p.type === "unfile") return `<p><b>${esc(p.artist)}</b>: ${n(p.videoIds.length)} on ${songLink(p, p.songs[0])} are named for ${songLink(p, p.songs[1])}, a different song whose title contains the shorter one. They belong on ${esc(p.songs[1].title)} and come off ${esc(p.songs[0].title)}; the rest of ${esc(p.songs[0].title)} stays.</p>
     <ul class="why">${(p.examples || []).map((t) => `<li><b class="z">e.g.</b><span>${esc(t)}</span></li>`).join("")}</ul>`;
   if (p.type === "merge_artists") return `<p>Fold the artist <a href="./#/artist/${p.from}" target="_blank" style="text-decoration:underline">${esc(p.fromName)}</a> (${n(p.counts.from)}) into <a href="./#/artist/${p.into}" target="_blank" style="text-decoration:underline">${esc(p.artist)}</a> (${n(p.counts.into)}). Songs with the same title become one page and the old name is remembered, so it is not created again.</p>`;
   return `<p><b><a href="./#/artist/${p.artistId}" target="_blank" style="text-decoration:underline">${esc(p.artist)}</a></b> has no genre. Suggested: <b>${esc((p.genres || []).join(", "))}</b>. Known for ${(p.songs || []).map((s) => esc(s.title)).join(", ")}.</p>`;
 }
 function fixCard(p) {
   const st = S.stagedFixes.find((f) => f.id === p.id);
-  if (st) return `<div class="done"><span><b style="color:var(--${st.action === "apply" ? "good" : "bad"})">${st.action === "apply" ? "Apply" : "Dismiss"}</b> · ${esc(FIX[p.type])} · ${esc(p.artist)}${st.fix.title ? " · " + esc(st.fix.title) : ""}</span><button class="btn sm" data-fixundo="${p.id}">Undo</button></div>`;
+  if (st) return `<div class="done"><span><b style="color:var(--${st.action === "dismiss" ? "bad" : "good"})">${st.action === "revise" ? "Send back: " + esc(st.note) : st.fix.type === "separate" ? "Keep as separate songs" : st.action === "apply" ? "Apply" : "Dismiss"}</b> · ${esc(FIX[p.type])} · ${esc(p.artist)}${st.fix.title ? " · " + esc(st.fix.title) : ""}</span><button class="btn sm" data-fixundo="${p.id}">Undo</button></div>`;
   return `<article class="panel" style="margin-bottom:14px">
     <div class="verdict" style="margin-bottom:10px"><span class="pill yes">${esc(FIX[p.type])}</span><span class="muted" style="font-size:.86rem">Claude is ${pct(p.confidence)} sure · proposed ${new Date(p.at).toLocaleDateString()}</span></div>
     ${fixBody(p)}
     <p class="muted" style="font-size:.88rem;margin-top:10px">${esc(p.why)}</p>
     ${p.musicbrainz?.length ? `<p class="muted" style="font-size:.82rem;margin-top:6px">MusicBrainz lists: ${p.musicbrainz.map(esc).join(" · ")}</p>` : ""}
-    <div class="acts" style="margin-top:12px"><button class="btn sm yes" data-fix="apply|${p.id}">Apply</button><button class="btn sm no" data-fix="dismiss|${p.id}">Dismiss</button></div>
+    <div class="acts" style="margin-top:12px"><button class="btn sm yes" data-fix="apply|${p.id}">Apply</button>${p.type === "merge_songs" ? `<button class="btn sm" data-fix="separate|${p.id}" title="Keeps every page. Videos named only for the longer title move off the shorter-titled page.">They are different songs</button>` : ""}<button class="btn sm no" data-fix="dismiss|${p.id}">Dismiss</button></div>
+    ${NOTED.includes(p.type) ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><input id="fx-note-${p.id}" placeholder="Not quite right? Tell the agent what is true, e.g. “Fire is a separate song”" style="height:34px;flex:1 1 300px;border-radius:8px;border:1px solid var(--line);background:var(--ink);color:var(--text);padding:0 10px"><button class="btn sm" data-fix="revise|${p.id}">Send back with note</button></div>` : ""}
   </article>`;
 }
 function maintView() {
@@ -256,7 +258,7 @@ function maintView() {
   const types = Object.keys(FIX).filter((t) => all.some((p) => p.type === t));
   const unstaged = shown.filter((p) => !S.stagedFixes.some((f) => f.id === p.id));
   const last = [...S.runs].reverse().find((r) => r.mode === "maintain");
-  return `<p class="note">The maintenance agent looks through the catalog for one song under several names, misnamed songs, one artist under two names, and videos that landed on the wrong page. It checks each suspicion against the videos' own titles and the MusicBrainz music database, then proposes a fix here. Nothing changes until you apply a proposal and save; dismissed proposals do not come back. ${last ? `Last check: ${new Date(last.id).toLocaleString()}, ${last.maintain?.new ?? 0} new.` : "It has not run yet."}</p>
+  return `<p class="note">The maintenance agent looks through the catalog for one song under several names, misnamed songs, one artist under two names, and videos that landed on the wrong page. It checks each suspicion against the videos' own titles and the MusicBrainz music database, then proposes a fix here. Nothing changes until you apply a proposal and save; dismissed proposals do not come back. If a merge is wrong because the pages are different songs, press <b>They are different songs</b>: every page stays and the videos are sorted between them by title. For anything else, write a note and send the proposal back; the agent judges it again on the next daily run with your note as fact. ${last ? `Last check: ${new Date(last.id).toLocaleString()}, ${last.maintain?.new ?? 0} new.` : "It has not run yet."}</p>
     ${all.length ? `<div class="filters"><div class="seg"><button data-fxtype="all" class="${S.fxType === "all" ? "on" : ""}">All · ${all.length}</button>${types.map((t) => `<button data-fxtype="${t}" class="${S.fxType === t ? "on" : ""}">${FIX[t]} · ${all.filter((p) => p.type === t).length}</button>`).join("")}</div>
       ${unstaged.length > 1 ? `<button class="btn sm" data-fixall>Stage all ${unstaged.length} shown as apply</button>` : ""}</div>` : ""}
     ${shown.slice(0, 60).map(fixCard).join("") || `<div class="empty">No open proposals. The agent checks again on every daily run.</div>`}
@@ -265,9 +267,12 @@ function maintView() {
 function stageFix(action, id) {
   const p = S.maint.find((x) => x.id === id); if (!p) return;
   const { musicbrainz, examples, ...fix } = p;
-  const box = document.getElementById("fx-title-" + id);
+  const box = document.getElementById("fx-title-" + id), note = (document.getElementById("fx-note-" + id)?.value || "").trim();
+  if (action === "revise" && !note) { S.flash = { ok: false, text: "Write a note for the agent first, then send the proposal back." }; return; }
+  S.flash = null;
   if (box && box.value.trim()) fix.title = box.value.trim();
-  S.stagedFixes = S.stagedFixes.filter((f) => f.id !== id).concat({ id, action, by: S.reviewer, at: new Date().toISOString().replace(/\.\d+Z$/, "Z"), fix });
+  if (action === "separate") { fix.type = "separate"; action = "apply"; }
+  S.stagedFixes = S.stagedFixes.filter((f) => f.id !== id).concat({ id, action, by: S.reviewer, at: new Date().toISOString().replace(/\.\d+Z$/, "Z"), fix, ...(action === "revise" ? { note } : {}) });
   ls.set("stagedFixes", S.stagedFixes);
 }
 
