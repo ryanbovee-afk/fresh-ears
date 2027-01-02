@@ -221,7 +221,8 @@ function artist(id) {
   if (!a) return notFound();
   const vids = IDX.byArtist[id] || [];
   const reactors = [...new Set(rank(vids).map((v) => v.c))].slice(0, 14);
-  const songs = a.songs;          // most reacted first
+  const songs = a.songs.filter((s) => !s.bucket);          // most reacted first
+  const more = a.songs.filter((s) => s.bucket);            // the catch-all pages: other songs, and albums and full sets
   pager = null;
   return `<nav class="crumbs"><a href="#/artists">Artists</a><span>/</span><span>${esc(a.name)}</span></nav>
     <div class="pagehead"><div class="info"><h1>${esc(a.name)}</h1>
@@ -229,7 +230,8 @@ function artist(id) {
       ${a.blurb ? `<p class="muted" style="max-width:65ch">${esc(a.blurb)}</p>` : ""}
       <div class="row"><span class="muted">${plural(vids.length, "reaction")} from ${plural(new Set(vids.map((v) => v.c)).size, "reactor")}</span>
         ${a.channelId ? `<a class="btn sm" href="https://www.youtube.com/channel/${a.channelId}" target="_blank" rel="noopener">Official channel on YouTube</a>` : ""}</div></div></div>
-    <section><div class="head"><h2>Songs</h2></div><div class="songs">${songs.map((s) => songTile(a, s)).join("")}</div></section>
+    ${songs.length ? `<section><div class="head"><h2>Songs</h2></div><div class="songs">${songs.map((s) => songTile(a, s)).join("")}</div></section>` : ""}
+    ${more.length ? `<section><div class="head"><div><h2>Beyond the song pages</h2><p>Reactions to songs that do not have a page of their own yet, and to whole albums and concerts.</p></div></div><div class="songs">${more.map((s) => songTile(a, s)).join("")}</div></section>` : ""}
     <section><div class="head"><div><h2>Reactors to meet</h2><p>In fair shot order, smaller channels first.</p></div></div><div class="rail" tabindex="0">${reactors.map(reactorCard).join("")}</div></section>
     <section><div class="head"><div><h2>Size of the reactors covering ${esc(a.name)}</h2></div></div>${tierBar(vids)}</section>`;
 }
@@ -243,6 +245,7 @@ function song(aid, sid) {
     <div class="split songtop">
       <div class="pagehead"><div class="info"><p class="eyebrow">${esc(a.name)}${s.with ? " with " + esc(s.with) : ""}${s.year ? " · " + s.year : ""}</p><h1>${esc(s.title)}</h1>
         <p class="muted">${plural(all.length, "reaction")} from ${plural(new Set(all.map((v) => v.c)).size, "reactor")}.</p>
+        ${s.bucket ? `<p class="muted" style="max-width:60ch">${sid === "_albums" ? "Album listens, concerts, live sessions and other long sits of half an hour or more." : "Reactions to songs that do not have a page of their own yet. A song gets one once three reactors here have covered it."}</p>` : ""}
         <div>${tierBar(all)}</div></div></div>
       ${s.official ? `<div><p class="eyebrow" style="margin-bottom:8px">The original</p><div class="player"><button data-play="${s.official}" aria-label="Play the original ${esc(s.title)}"><img src="https://i.ytimg.com/vi/${s.official}/hqdefault.jpg" alt=""></button></div></div>` : ""}
     </div>

@@ -154,7 +154,7 @@ function scoreView() {
   const reviewers = [...new Set(human.map((d) => d.by))];
   const rows = human.filter((d) => S.scoreBy === "all" || d.by === S.scoreBy);
   const agree = rows.filter((d) => d.verdict === d.action).length, corrected = rows.filter((d) => d.corrected).length;
-  const by = S.summary.auto || {}, seed = by.seed || 0, auto = Object.entries(by).reduce((n, [k, v]) => n + (k === "seed" ? 0 : v), 0);
+  const by = S.summary.auto || {}, seed = by.seed || 0, auto = Object.entries(by).reduce((n, [k, v]) => n + (k === "seed" || k === "claude-reject" ? 0 : v), 0);
   const removed = S.decisions.filter((d) => d.action === "remove").length;
   let earned = null;
   for (const t of [0.9, 0.95, 0.97, 0.99]) { const x = rows.filter((d) => d.confidence >= t); if (x.length >= 50 && x.filter((d) => d.action === "approve" && !d.corrected).length / x.length >= 0.98) { earned = t; break; } }
@@ -183,7 +183,7 @@ function scoreView() {
         ? `Yes, at ${pct(earned)} and above: at least 50 reviewed decisions there and 98% or more approved with no song fix. To switch it on, set <code>autoApproveThreshold</code> to <code>${earned}</code> in <code>config/settings.json</code>.`
         : `Not yet. The bar is 50 reviewed decisions at one confidence level with 98% approved and no song fixes. At 95% and above you have reviewed ${top.length}, and approved ${top.filter((d) => d.action === "approve" && !d.corrected).length} cleanly.`}
         Auto-approval is currently <b>${thr == null ? "off" : "on at " + pct(thr)}</b>.</p>
-      <p class="muted" style="margin-top:10px;max-width:75ch">Not counted above: ${seed.toLocaleString()} videos approved in bulk at 95% or more to seed the site, and ${auto.toLocaleString()} approved automatically: ${(by.claude || 0).toLocaleString()} on Claude's reading of the full video details, ${(by.titles || 0).toLocaleString()} where Claude's reading of the title and the rules agreed, and ${(by.threshold || 0).toLocaleString()} on the rules alone. They show how often the classifier was trusted, not how often it was right.</p></div>`;
+      <p class="muted" style="margin-top:10px;max-width:75ch">Not counted above: ${seed.toLocaleString()} videos approved in bulk at 95% or more to seed the site, and ${auto.toLocaleString()} approved automatically: ${(by.claude || 0).toLocaleString()} on Claude's reading of the full video details, ${(by.titles || 0).toLocaleString()} where Claude's reading of the title and the rules agreed, ${(by.threshold || 0).toLocaleString()} on the rules alone, and ${(by.catchall || 0).toLocaleString()} reactions to songs outside the catalog, placed on an artist's catch-all pages. Another ${(by["claude-reject"] || 0).toLocaleString()} catalog gaps were dismissed automatically because Claude read them as not a reaction. They show how often the classifier was trusted, not how often it was right.</p></div>`;
 }
 
 // ---------------------------------------------------------------- catalog gaps
@@ -205,13 +205,13 @@ function gapsView() {
   const top = Object.entries(counts).filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).slice(0, 18);
   const q = S.gapq.toLowerCase(), rows = all.filter((c) => !q || c.title.toLowerCase().includes(q) || (gapSong(c) || "").toLowerCase() === q);
   const songs = (c) => (S.songs[c.classifier.artistId] || []).map((x) => `<option value="${x.id}">${esc(x.title)}</option>`).join("");
-  return `<p class="note">${all.length} videos look like real reactions, but to songs that are not in the catalog, so they have no page to live on. They stay out of the queue. Add a song to <code>config/artists.json</code> and its reactions are queued on the next run at no quota cost.</p>
+  return `<p class="note">${all.length} videos look like real reactions, but to songs that are not in the catalog, so they have no page to live on. Those Claude is sure about are published by themselves on the artist's "More from" page, or on "Albums and full sets" when they run half an hour or more, and those Claude is sure are not reactions are dismissed. What is left here is what Claude was unsure about, and reactions to performers who are not in the catalog yet.</p>
     ${top.length ? `<h3 style="margin-bottom:10px">Songs people are reacting to that the catalog is missing</h3><div class="songsel" style="margin-bottom:20px">${top.map(([g, n]) => `<button data-gap="${esc(g)}" class="${S.gapq === g ? "on" : ""}">${esc(g)} · ${n}</button>`).join("")}${S.gapq ? `<button data-gap="">Show all</button>` : ""}</div>` : ""}
     <div class="filters"><input type="search" id="gapq" placeholder="Find an unplaced video by title" value="${esc(S.gapq)}" style="flex:1 1 280px"></div>
     <div class="panel tablewrap"><table><tbody>${rows.slice(0, 80).map((c) => staged.has(c.id)
       ? `<tr><td colspan="3" class="muted">Staged · ${esc(c.title)}</td><td><button class="btn sm" data-undo="${c.id}">Undo</button></td></tr>`
       : `<tr><td><a href="https://www.youtube.com/watch?v=${c.id}" target="_blank" rel="noopener">${esc(c.title)}</a></td><td class="muted">${esc(c.channelTitle)}${c.ai ? `<br><span style="font-size:.8rem;color:var(--${c.ai.isReaction ? "good" : "bad"})">Claude: ${c.ai.isReaction ? (c.ai.otherSongs?.[0] ? "reaction to " + esc(c.ai.otherSongs[0]) : "a reaction") : "not a reaction, reads as " + (KIND[c.ai.kind] || esc(c.ai.kind))}</span>` : ""}</td>
-        <td><select id="gs-${c.id}" aria-label="Song" style="height:34px;border-radius:8px;border:1px solid var(--line);background:var(--ink);max-width:170px"><option value="">It belongs to…</option>${songs(c)}</select></td>
+        <td><select id="gs-${c.id}" aria-label="Song" style="height:34px;border-radius:8px;border:1px solid var(--line);background:var(--ink);max-width:170px"><option value="">It belongs to…</option><option value="_more">More from this artist (no song page)</option><option value="_albums">Albums and full sets</option>${songs(c)}</select></td>
         <td style="white-space:nowrap"><button class="btn sm yes" data-place="${c.id}">Approve</button> <button class="btn sm no" data-decide="reject|${c.id}">Reject</button></td></tr>`).join("") || `<tr><td class="muted">Nothing unplaced.</td></tr>`}</tbody></table></div>
     ${rows.length > 80 ? `<p class="note" style="margin-top:12px">Showing 80 of ${rows.length}.</p>` : ""}`;
 }
