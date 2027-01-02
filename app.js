@@ -314,6 +314,7 @@ function watch(aid, id) {
   const v = IDX.video[id];
   if (!v && !aid && /^[\w-]{11}$/.test(id)) {     // a link from before videos were filed by artist: still play it
     pager = null;
+    Dock.close();                       // this page has a player of its own
     return `<div class="player"><iframe src="https://www.youtube-nocookie.com/embed/${id}?rel=0&playsinline=1" title="Reaction video" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>
       <p class="note" style="margin-top:14px">This is an older link. <a href="#/artists" style="text-decoration:underline">Browse by artist</a> to find more reactions like it.</p>`;
   }
@@ -327,7 +328,7 @@ function watch(aid, id) {
   pager = null;
   return `<div class="split">
     <div>
-      <div class="player"><iframe src="https://www.youtube-nocookie.com/embed/${v.id}?autoplay=1&rel=0&playsinline=1" title="${esc(v.t)}" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>
+      <div class="player" id="slot"></div>
       <div class="under">
         <h1>${esc(v.t)}</h1>
         <div class="row" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">${songChip(v)}${liked(v)}<span class="muted" style="font-size:.88rem">${compact(v.v)} views · ${compact(v.l)} likes · ${ago(v.p)}</span>
@@ -415,6 +416,53 @@ function terms() {
 }
 const notFound = () => { pager = null; return `<div class="empty">That page does not exist, or the video was removed.<br><br><a class="btn" href="#/">Back to the start</a></div>`; };
 
+// ---------------------------------------------------------------- the player
+/* One player for the whole visit. It lives in #dock, outside the routed view, so changing page does not
+   remove it. On a watch page it is laid over the empty #slot there; on any other page it sits in the
+   bottom-right corner and keeps playing. It is never moved in the document, only repositioned: moving an
+   iframe reloads it, which would restart the video. Phones have no room for a corner player at YouTube's
+   minimum size (200px tall), so there the video stops when you leave its page, as before. */
+const Dock = {
+  el: document.getElementById("dock"), frame: document.getElementById("dock-frame"), title: document.getElementById("dock-title"),
+  playing: null, slot: null, small: window.matchMedia("(max-width: 720px)"),
+  watcher: new ResizeObserver(() => Dock.place()),
+  sync(slot, v) {                       // called after every render
+    this.watcher.disconnect();
+    this.slot = slot;
+    if (slot && v) {
+      if (this.playing?.id !== v.id) {
+        this.frame.innerHTML = `<iframe src="https://www.youtube-nocookie.com/embed/${v.id}?autoplay=1&rel=0&playsinline=1" title="${esc(v.t)}" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>`;
+        this.playing = v;
+        this.title.textContent = v.t;
+        this.title.href = `#/watch/${v.a}/${v.id}`;
+      }
+      this.el.hidden = false;
+      this.el.classList.remove("corner");
+      this.watcher.observe(slot);
+      this.place();
+    } else if (this.playing && !this.small.matches) {
+      this.el.classList.add("corner");
+      this.el.removeAttribute("style");
+    } else this.close();
+  },
+  place() {                             // lay the player over the slot, in page coordinates so it scrolls with it
+    if (!this.slot || !this.slot.isConnected || this.el.classList.contains("corner")) return;
+    const b = this.slot.getBoundingClientRect();
+    Object.assign(this.el.style, { top: b.top + window.scrollY + "px", left: b.left + window.scrollX + "px", width: b.width + "px", height: b.height + "px" });
+  },
+  close() {
+    this.frame.innerHTML = "";
+    this.playing = null;
+    this.el.hidden = true;
+    this.el.classList.remove("corner");
+    this.el.removeAttribute("style");
+  },
+};
+window.addEventListener("resize", () => Dock.place());
+window.addEventListener("load", () => Dock.place());
+Dock.small.addEventListener("change", () => { if (Dock.small.matches && Dock.el.classList.contains("corner")) Dock.close(); });
+document.getElementById("dock-close").addEventListener("click", () => Dock.close());
+
 // ---------------------------------------------------------------- router
 /* Each route says which files it needs, as keys: "a:<artist id>", "r:<channel id>", "discover", "songs".
    The list is worked out again after every load, so a watch page can ask for the artist first and,
@@ -474,6 +522,8 @@ function render(keepScroll) {
   }
   if (path !== lastPath && /^song\//.test(path)) filters.song = { tier: "all", sort: "fair" };
   $view.innerHTML = fn(...args);
+  const slot = document.getElementById("slot");
+  Dock.sync(slot, slot ? IDX.video[args[1]] : null);
   fillGrid();
   document.querySelectorAll("[data-nav]").forEach((a) => a.classList.toggle("on", a.dataset.nav === navKey));
   const h = $view.querySelector("h1, h2");
@@ -497,6 +547,7 @@ document.addEventListener("click", (e) => {
     store.set("following", [...following]);
     document.querySelectorAll(`[data-follow="${id}"]`).forEach((b) => { b.outerHTML = followBtn(id); });
   } else if (t.dataset.play) {
+    Dock.close();                       // the original video takes over from a reaction playing in the corner
     t.parentElement.innerHTML = `<iframe src="https://www.youtube-nocookie.com/embed/${t.dataset.play}?autoplay=1&rel=0&playsinline=1" title="Original video" allow="autoplay; encrypted-media; picture-in-picture; web-share" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>`;
   }
 });
